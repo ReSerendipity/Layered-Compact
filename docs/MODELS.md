@@ -1,0 +1,151 @@
+# 模型、许可与显存说明
+
+本文件区分**项目代码许可**、**上游推理代码许可**和**每个模型权重许可**。项目代码是 Apache-2.0；模型权重不入库、不随安装包分发，必须由用户单独下载并遵守上游许可。
+
+- 核查/记录日期：2026-11-24（UTC+8）
+- 项目状态：`CODE_READY_MODEL_UNTESTED`
+- 本轮**没有下载任何权重**，没有执行真实 See-Through 推理。
+
+## 1. 一览表
+
+| 模型 | 角色 | 上游代码 / 许可 | 权重仓库 / 许可 | 体积 | 首版是否接入 |
+|---|---|---|---|---|---|
+| See-Through（LayerDiff 3D + Marigold） | 动漫插画拆层主路径 | https://github.com/shitagaki-lab/see-through · Apache-2.0 | `layerdifforg/seethroughv0.0.2_layerdiff3d` + `24yearsold/seethroughv0.0.1_marigold` · Open RAIL++-M（保守口径） | 约 12.6 GB（9.5 + 3.1） | 是（子进程调用官方脚本） |
+| SAM Body Parsing | 可选身体部位解析 | 上游为 See-Through 可选 annotator | `24yearsold/l2d_sam_iter2` · Apache-2.0（用户基线） | 约 1.3 GB | 否（预检清单保留） |
+| Marigold anime fine-tune | 深度预览/排序辅助 | https://github.com/prs-eth/Marigold · Apache-2.0 | `24yearsold/seethroughv0.0.1_marigold` · Open RAIL++-M（继承） | 约 3.1 GB | 只读深度 PSD，不单独推理 |
+| Qwen-Image-Layered | 仅能力比较 | https://huggingface.co/Qwen/Qwen-Image-Layered · Apache-2.0 | 同仓库 · Apache-2.0 | 约 53.7 GB / 20B | 否（不接入 6–16GB 首版） |
+| DEMO | 程序化合成演示 | 本项目代码 · Apache-2.0 | 无需权重 | 0 | 是（强制 `DEMO_`/水印） |
+
+核心权重约 **12.6 GB**；加上可选 SAM 约 **13.9 GB**。这是下载体积口径，不是显存峰值。
+
+## 2. 许可证据与保留项
+
+### 2.1 See-Through 代码
+
+- URL：https://github.com/shitagaki-lab/see-through
+- 许可：Apache-2.0（仓库 `LICENSE`）。
+- 本项目**不 vendor** 上游代码；运行时由 `app/adapters/seethrough.py` 调用用户克隆目录中的官方 `inference/scripts/inference_psd*.py`。
+- 论文：https://arxiv.org/abs/2602.03749（SIGGRAPH 2026）。
+
+### 2.2 LayerDiff 3D 权重
+
+- URL：https://huggingface.co/layerdifforg/seethroughv0.0.2_layerdiff3d
+- HF 模型卡标签写 `apache-2.0`。
+- 但该权重是 SDXL 架构衍生权重；用户 2026-11-24 已核许可基线明确要求“LayerDiff 3D 与 Marigold 权重继承 Open RAIL++-M / Open RAIL-M”。
+- 本项目按**更严格**的 Open RAIL++-M 声明：允许商用，但受用途限制；不承诺无条件商用。
+- 体积：约 9.5 GB（第三方下载实测口径）；全景文档另有 7.9 GB 口径。两者不冲突，均为下载体积估算。
+
+### 2.3 Marigold 动漫微调权重
+
+- URL：https://huggingface.co/24yearsold/seethroughv0.0.1_marigold
+- 该仓库**没有模型卡**，没有独立许可元数据。
+- 底座：https://huggingface.co/prs-eth/marigold-depth-v1-1 ，CreativeML Open RAIL++-M。
+- 因此本项目按继承的 Open RAIL++-M 声明，体积约 3.1 GB。
+- `layerdifforg/seethroughv0.0.1_marigold` 页面显示 “No model card”，不能据此推导出更宽松的许可。
+
+### 2.4 SAM Body Parsing
+
+- URL：https://huggingface.co/24yearsold/l2d_sam_iter2
+- 按用户许可基线记录为 Apache-2.0，体积约 1.3 GB，可选。
+- 首版**不安装 detectron2/mmcv/mmdet**，也不下载该权重；它只出现在预检清单里。
+
+### 2.5 Qwen-Image-Layered（仅比较）
+
+- URL：https://huggingface.co/Qwen/Qwen-Image-Layered
+- Apache-2.0，20B，约 53.7 GB。
+- 仅作为能力对比项记录，不进入首版运行路径；不能为了“通用”把首版拖到 48GB 级。
+
+## 3. 显存矩阵与证据等级
+
+| 档位 | 结论 | 依据 | 证据等级 |
+|---|---|---|---|
+| 6 GB | **不可行/不承诺** | 官方最低支持 8 GB；6 GB 需降分辨率且未验证 | 估算 |
+| 8 GB | 可跑，慢 | 官方 README：NF4 量化或 block swap bf16 约 8 GB 峰值 @1280 | 官方声明 |
+| 12 GB | 紧，可跑 | 官方 README：默认 bf16 12–16 GB；开 `--group_offload` 峰值约 10 GB（约 1.5× 慢）。第三方 RTX 5090 实测 group_offload reserved 7.31 GB、总耗时 385s（约 2.8× 慢） | 官方声明 + 第三方实测；“12GB 紧”仍是待实机验证假设 |
+| 16 GB | 相对稳，待实机 | 官方默认 bf16 12–16 GB；第三方 @1280 不开 offload 最低约 16 GB（LayerDiff reserved 13.69 GB + Marigold 2.49 GB） | 官方声明 + 第三方实测；“16GB 稳”仍需实机验证 |
+| 24 GB | 舒适 | 第三方：@2048 LayerDiff reserved 22.56 GB、Marigold 2.59 GB，最低约 24 GB | 第三方实测 |
+
+说明：
+
+- 官方 README 没有披露测试卡型，因此不把官方数值标成“官方实测”，只标“官方声明”。
+- 第三方实测来自 ComfyUI-See-through 的 RTX 5090 benchmark：https://github.com/jtydhr88/ComfyUI-See-through ，以及 https://lilting.ch/en/articles/see-through-anime-layer-decomposition 。
+- **本项目没有 GPU 实机数据**；上表是上游证据，不是本项目实测。首版只验证了 CPU 上的 DEMO/PSD 链路。
+- 12 GB 与 16 GB 的“可跑/稳”是待验证假设，不是承诺。
+
+## 4. 下载与目录布局（用户自行执行）
+
+> 本轮未执行以下下载命令。权重体积大，请先确认磁盘、显存和上游许可。
+
+### 4.1 官方代码
+
+```powershell
+cd C:\Users\Doro\APP\repository\LayerForge-Lite
+git clone https://github.com/shitagaki-lab/see-through external/see-through
+```
+
+Windows 下官方 README 的 `ln -sf` 不可用。若脚本需要 `assets` 链接，可在官方仓库内用 junction：
+
+```powershell
+New-Item -ItemType Junction -Path external\see-through\inference\assets -Target external\see-through\assets
+```
+
+具体相对路径以官方仓库实际结构为准；本项目不复制、不改写上游资产。
+
+### 4.2 权重
+
+```powershell
+# 需要先安装 huggingface_hub 并登录（如上游要求）
+hf download layerdifforg/seethroughv0.0.2_layerdiff3d --local-dir models/seethrough/layerdiff3d
+hf download 24yearsold/seethroughv0.0.1_marigold --local-dir models/seethrough/marigold
+# 可选
+hf download 24yearsold/l2d_sam_iter2 --local-dir models/seethrough/sam_body
+```
+
+旧版 CLI 可把 `hf download` 换成 `huggingface-cli download`。下载后每个目录应至少包含 `model_index.json`（SAM 可选目录不强制该 marker）。
+
+### 4.3 独立推理环境
+
+官方管线依赖 PyTorch 2.8 + CUDA 128、diffusers 0.37、transformers 5.0 等，**不要装进本项目的轻量 `.venv`**。建议在官方仓库内另建环境，然后：
+
+```powershell
+$env:LAYERFORGE_SEETHROUGH_PYTHON = "C:\path\to\see-through\.venv\Scripts\python.exe"
+```
+
+本项目只通过子进程调用这个解释器，不向项目 `.venv` 安装 torch。
+
+## 5. 环境变量
+
+| 变量 | 默认 | 用途 |
+|---|---|---|
+| `LAYERFORGE_SEETHROUGH_HOME` | `external/see-through` | 官方仓库目录 |
+| `LAYERFORGE_SEETHROUGH_PYTHON` | `python` | 运行官方脚本的独立环境解释器 |
+| `LAYERFORGE_LAYERDIFF_PATH` | `models/seethrough/layerdiff3d` | LayerDiff 3D 权重目录 |
+| `LAYERFORGE_MARIGOLD_PATH` | `models/seethrough/marigold` | Marigold 微调权重目录 |
+| `LAYERFORGE_SAM_BODY_PATH` | `models/seethrough/sam_body` | 可选 SAM 权重目录 |
+| `LAYERFORGE_QWEN_LAYERED_PATH` | `models/qwen-image-layered` | 仅比较，不接入 |
+| `LAYERFORGE_WORKSPACE` | `workspace` | 上传/任务/产物目录 |
+| `LAYERFORGE_CONFIG` | `config/models.yaml` | 模型清单 |
+
+## 6. 官方低显存模式
+
+| 模式 | 官方脚本 | 说明 |
+|---|---|---|
+| `bf16` | `inference/scripts/inference_psd.py` | 默认；12–16 GB 档 |
+| `group_offload` | `inference/scripts/inference_psd.py` + `--group_offload` | 12 GB 紧档；更慢 |
+| `nf4` | `inference/scripts/inference_psd_quantized.py` | 8 GB 档；bitsandbytes Windows 兼容性需实机确认 |
+| `blockswap` | `inference/scripts/inference_psd_blockswap.py` | 8 GB 档；更慢 |
+
+本项目传入 `--repo_id_layerdiff`/`--repo_id_depth` 为本地权重路径，传 `--save_to_psd`、`--tblr_split`、`--resolution`、`--resolution_depth`、`--inference_steps`、`--seed` 等官方参数；不伪造模型输出。
+
+## 7. 未测项
+
+- 未下载权重：LayerDiff 3D、Marigold 微调、SAM、Qwen 均未下载。
+- 未执行真实 See-Through 推理；`/api/models` 中 See-Through 为 `NOT_READY`。
+- 未验证 8/12/16 GB 实机峰值与耗时。
+- 未验证 bitsandbytes NF4 在本机 Windows 的可用性。
+- 未验证官方脚本全部参数组合；只按官方 `inference_psd.py` 的参数名接入。
+- PSD 只验证了 psd-tools 1.27.0 的 reopen 结构；未与 Adobe Photoshop 做像素级比对。
+
+## 8. 许可合规提示
+
+Open RAIL++-M 允许商用但附用途限制（Attachment A），例如不得用于违法、伤害、欺诈、歧视、未经同意的深度伪造等。使用前必须阅读完整许可文本；本项目不提供法律意见，也不代表上游作者背书。若你不能接受这些限制，请不要下载或运行对应权重。

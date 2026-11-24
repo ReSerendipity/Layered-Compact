@@ -1,0 +1,118 @@
+schema_version: 1
+project:
+  name: LayerForge-Lite
+  version: 0.1.0
+  status: CODE_READY_MODEL_UNTESTED
+  boundary: "本地动漫插画图层拆分与 PSD 导出；不是通用文生图、指令编辑或超分工具。"
+
+models:
+  seethrough:
+    display_name: "See-Through (LayerDiff 3D + Marigold)"
+    role: "anime_layer_decomposition"
+    code_url: "https://github.com/shitagaki-lab/see-through"
+    paper_url: "https://arxiv.org/abs/2602.03749"
+    code_license: "Apache-2.0"
+    access_date: "2026-11-24"
+    weights:
+      layerdiff:
+        repo: "layerdifforg/seethroughv0.0.2_layerdiff3d"
+        url: "https://huggingface.co/layerdifforg/seethroughv0.0.2_layerdiff3d"
+        license: "Open RAIL++-M (conservative; upstream HF tag says apache-2.0)"
+        size_gb: 9.5
+        env: "LAYERFORGE_LAYERDIFF_PATH"
+        default_dir: "models/seethrough/layerdiff3d"
+        required_marker: "model_index.json"
+      marigold:
+        repo: "24yearsold/seethroughv0.0.1_marigold"
+        url: "https://huggingface.co/24yearsold/seethroughv0.0.1_marigold"
+        license: "Open RAIL++-M (inherited from prs-eth/marigold-depth-v1-1; no standalone model card)"
+        size_gb: 3.1
+        env: "LAYERFORGE_MARIGOLD_PATH"
+        default_dir: "models/seethrough/marigold"
+        required_marker: "model_index.json"
+      sam_body:
+        repo: "24yearsold/l2d_sam_iter2"
+        url: "https://huggingface.co/24yearsold/l2d_sam_iter2"
+        license: "Apache-2.0"
+        size_gb: 1.3
+        optional: true
+        env: "LAYERFORGE_SAM_BODY_PATH"
+        default_dir: "models/seethrough/sam_body"
+        required_marker: null
+    engine:
+      repo_dir_env: "LAYERFORGE_SEETHROUGH_HOME"
+      python_env: "LAYERFORGE_SEETHROUGH_PYTHON"
+      default_python: "python"
+      default_repo_dir: "external/see-through"
+      scripts:
+        bf16: "inference/scripts/inference_psd.py"
+        group_offload: "inference/scripts/inference_psd.py"
+        nf4: "inference/scripts/inference_psd_quantized.py"
+        blockswap: "inference/scripts/inference_psd_blockswap.py"
+    presets:
+      "8gb_nf4":
+        label: "8GB · NF4 量化"
+        low_vram_mode: "nf4"
+        resolution: 1280
+        depth_resolution: 720
+      "8gb_blockswap":
+        label: "8GB · block swap bf16"
+        low_vram_mode: "blockswap"
+        resolution: 1280
+        depth_resolution: 720
+      "12gb_group_offload":
+        label: "12GB · group offload"
+        low_vram_mode: "group_offload"
+        resolution: 1280
+        depth_resolution: 720
+      "16gb_bf16":
+        label: "16GB+ · bf16 默认"
+        low_vram_mode: "bf16"
+        resolution: 1280
+        depth_resolution: 768
+    notes:
+      - "官方 README：默认 bf16 约 12–16GB VRAM @1280；12GB 开 group offload 峰值约 10GB；8GB 用 NF4 或 block swap 约 8GB。"
+      - "官方未支持 6GB；本项目不承诺 6GB。"
+      - "权重不随仓库分发；首次真实推理前需自行下载并接受上游许可。"
+
+  marigold:
+    display_name: "Marigold Depth (anime fine-tune)"
+    role: "auxiliary_depth"
+    code_url: "https://github.com/prs-eth/Marigold"
+    code_license: "Apache-2.0"
+    access_date: "2026-11-24"
+    weights:
+      marigold:
+        repo: "24yearsold/seethroughv0.0.1_marigold"
+        url: "https://huggingface.co/24yearsold/seethroughv0.0.1_marigold"
+        license: "Open RAIL++-M (inherited)"
+        size_gb: 3.1
+        env: "LAYERFORGE_MARIGOLD_PATH"
+        default_dir: "models/seethrough/marigold"
+        required_marker: "model_index.json"
+    notes:
+      - "首版只用于读取 See-Through 产出的 *_depth.psd 或作为图层深度排序依据；不单独执行 Marigold 推理。"
+
+  qwen_image_layered:
+    display_name: "Qwen-Image-Layered (comparison only)"
+    role: "comparison_only"
+    code_url: "https://huggingface.co/Qwen/Qwen-Image-Layered"
+    code_license: "Apache-2.0"
+    access_date: "2026-11-24"
+    weights:
+      qwen_image_layered:
+        repo: "Qwen/Qwen-Image-Layered"
+        url: "https://huggingface.co/Qwen/Qwen-Image-Layered"
+        license: "Apache-2.0"
+        size_gb: 53.7
+        env: "LAYERFORGE_QWEN_LAYERED_PATH"
+        default_dir: "models/qwen-image-layered"
+        required_marker: null
+    notes:
+      - "20B 底座，不属于 6–16GB 首版范围；仅用于能力比较，不接入首版运行路径。"
+
+demo:
+  display_name: "DEMO composite engine"
+  role: "demo_only"
+  notice: "DEMO 合成示例，不代表真实拆层；真实 See-Through 模型未运行。"
+  layer_prefix: "DEMO_"

@@ -1,0 +1,163 @@
+# LayerForge-Lite
+
+本地动漫插画**图层拆分 + PSD 导出**工作台。输入一张动漫插画，使用 See-Through（LayerDiff 3D + Marigold）拆成语义 RGBA 图层，在浏览器里编辑图层，并导出可 reopen 验证的 PNG/PSD。
+
+> 当前状态：**`CODE_READY_MODEL_UNTESTED`**
+>
+> 源码、17+1 项自动化测试、开发模式 Web 冒烟和 PSD reopen 断言已完成；**真实 See-Through 权重未下载，真实推理未执行**。界面里的 `DEMO` 是程序化合成示例，不代表真实拆层结果。
+
+## 1. 产品边界
+
+**做**：单张 PNG/JPEG 动漫插画 → 语义图层 → 显示/隐藏、改名、排序、透明预览、单层 PNG → 合成 PNG/PSD。
+
+**不做**：通用文生图、指令编辑、超分、批量视频、通用照片分层、云端多用户服务。
+
+本项目的 PSD 是真正的分层 PSD（psd-tools 写入并以 `PSDImage.open` 重新读取断言），不是“PNG 打包成 zip 改后缀”。
+
+## 2. 功能
+
+- 本地 Web 工作台，默认只监听 `127.0.0.1`。
+- 导入 PNG/JPEG；显示原图、可选参考图、当前模型状态。
+- See-Through 按需预检；无官方仓库或权重时明确 `NOT_READY`，加载/推理请求返回 `MODEL_NOT_READY`，不静默假成功。
+- 图层列表：显示/隐藏、重命名、上下排序、按深度重排、透明棋盘格预览、单层 PNG 下载。
+- 合成 PNG；PSD 导出后自动 reopen，做画布、层数、名称、bbox、可见性、alpha、透明像素、合成采样共 10 项断言。
+- 参数面板（分辨率、步数、seed、低显存档、深度分辨率、TBLR 拆分、超时）、任务进度、取消、超时、显存/进程释放接口。
+- DEMO 模式：7 个程序化图层，全部 `DEMO_` 前缀 + 画面水印 + `X-LayerForge-Demo: true` 响应头，不冒充真实拆层。
+- 任务队列单 worker 串行执行，避免两个大模型任务同时抢占显存。
+
+## 3. 快速开始（无需权重）
+
+前置：Windows + Python 3.12（本项目在 `C:\Python312\python.exe` 下验证）。
+
+```powershell
+cd C:\Users\Doro\APP\repository\LayerForge-Lite
+C:\Python312\python.exe -m venv .venv
+.venv\Scripts\python.exe -m pip install -U pip
+.venv\Scripts\pip.exe install -r requirements.txt
+.\run_dev.cmd
+```
+
+打开 http://127.0.0.1:8765/ 。`run_dev.cmd` 只绑定 `127.0.0.1:8765`，不对外网开放。
+
+最小操作：
+
+1. 拖入一张 PNG/JPEG（可选再拖一张参考图；参考图仅视觉对照，不参与推理）。
+2. 点 **运行 DEMO 拆层**，等待任务变成 `SUCCEEDED`。
+3. 在图层区改名/显隐/排序，点单层或合成预览。
+4. 点 **合成 PNG** 或 **分层 PSD**；PSD 会显示 reopen 验证表。
+
+命令行冒烟（会自己启动并关闭 uvicorn）：
+
+```powershell
+.venv\Scripts\python.exe scripts\dev_smoke.py
+```
+
+## 4. 真实 See-Through（当前未测）
+
+真实模型不随仓库分发，也不在安装时下载。你需要：
+
+1. 克隆官方仓库到 `external/see-through`。
+2. 在**独立环境**安装官方依赖（torch 2.8 + cu128、diffusers 0.37 等），不要把 torch 装进本项目轻量 `.venv`。
+3. 下载 LayerDiff 3D 与 Marigold 微调权重到 `models/seethrough/...`。
+4. 设置 `LAYERFORGE_SEETHROUGH_HOME`、`LAYERFORGE_SEETHROUGH_PYTHON`、`LAYERFORGE_LAYERDIFF_PATH`、`LAYERFORGE_MARIGOLD_PATH`（默认值见 `docs/MODELS.md`）。
+5. 启动服务，点 **预检并加载**，状态变 `READY` 后运行真实拆层。
+
+适配层只调用官方 `inference/scripts/inference_psd*.py`，不 vendor、不修改上游代码；`--repo_id_layerdiff` / `--repo_id_depth` 传本地权重路径。
+
+**本轮明确未做**：未下载权重、未跑真实推理、未在 8/12/16GB 实机测峰值。不要把 `NOT_READY` 看成“模型已经跑通”。
+
+## 5. 显存与证据等级
+
+| 档位 | 结论 | 依据 | 等级 |
+|---|---|---|---|
+| 6 GB | 不承诺 | 官方最低 8GB | 估算 |
+| 8 GB | 可跑、慢 | 官方 NF4 / block swap 约 8GB @1280 | 官方声明 |
+| 12 GB | 紧、可跑 | 官方 bf16 12–16GB；`group_offload` 峰值约 10GB、约 1.5× 慢；第三方 5090 reserved 7.31GB、总耗时 385s | 官方声明 + 第三方实测；“紧”仍待实机 |
+| 16 GB | 相对稳、待实机 | 官方 bf16 12–16GB；第三方 @1280 约 16GB 最低 | 官方声明 + 第三方实测 |
+| 24 GB | 舒适 | 第三方 @2048 reserved 22.56GB + Marigold 2.59GB | 第三方实测 |
+
+官方 README 未披露测试卡型，因此不标“官方实测”。详细来源、第三方链接和待验证项见 `docs/MODELS.md`。12GB/16GB 的“稳”是假设，不是本项目实测结论。
+
+## 6. 目录结构
+
+```text
+LayerForge-Lite/
+  app/
+    api.py                 # HTTP 路由、上传、图层编辑、导出
+    main.py                # FastAPI 入口，只由 run 脚本绑定 127.0.0.1
+    config.py              # 路径、上限、模型清单加载
+    errors.py              # 稳定错误码
+    models_registry.py     # 预检状态机 NOT_READY/READY
+    adapters/
+      seethrough.py        # 子进程调用官方脚本，解析 PSD
+      marigold.py          # 只读深度 PSD
+    pipeline/
+      layers.py            # Layer、alpha 裁剪、合成、DEMO 水印
+      demo.py              # 7 层程序化 DEMO 角色
+      psd_export.py        # PSD 写入 + reopen 断言
+      jobs.py              # 队列、进度、取消、超时、图层编辑
+      runner.py            # DEMO / 真实 runner
+    static/                # index.html / style.css / app.js
+  config/models.yaml       # 模型 URL、许可、体积、环境变量、预设
+  docs/MODELS.md           # 代码许可 vs 权重许可
+  docs/ARCHITECTURE.md     # 模块与 API
+  docs/VERIFICATION.md     # 测试与冒烟记录
+  scripts/dev_smoke.py     # 开发模式冒烟
+  tests/                   # pytest：18 个测试
+  workspace/               # 运行时上传/任务/产物（git 忽略）
+  models/                  # 用户自行下载权重（git 忽略，不存在）
+  external/                # 用户自行克隆官方仓库（git 忽略）
+```
+
+## 7. API 摘要
+
+| 方法/路径 | 用途 |
+|---|---|
+| `GET /api/health` | 健康检查、模型状态、DEMO 声明 |
+| `GET /api/models` | 模型 URL/许可/体积/路径/下载提示 |
+| `POST /api/models/{id}/load` | 预检并标记 READY（无权重返回 409） |
+| `POST /api/system/unload` | 释放进程内缓存/子进程状态 |
+| `POST /api/uploads` | 上传 PNG/JPEG，校验 64–4096px、≤16MP、≤25MB |
+| `POST /api/jobs` | 创建 demo/seethrough 任务，返回 202 |
+| `GET /api/jobs/{id}` | 状态、进度、阶段、错误、产物 |
+| `POST /api/jobs/{id}/cancel` | 取消排队/运行任务 |
+| `GET/PATCH /api/jobs/{id}/layers...` | 图层列表、改名/显隐、排序 |
+| `GET .../composite.png` | 合成 PNG |
+| `GET .../layers/{lid}/png` | 单层 PNG |
+| `GET .../depth.png` | 深度预览 |
+| `POST .../export` | `{"format":"png"}` 或 `{"format":"psd"}` |
+| `GET /api/artifacts/{id}` | 下载产物 |
+
+错误码：`MODEL_NOT_READY`、`INVALID_IMAGE`、`UNSUPPORTED_IMAGE`、`UPLOAD_TOO_LARGE`、`VALIDATION_ERROR`、`LAYER_NAME_CONFLICT`、`JOB_NOT_EDITABLE`、`PSD_VERIFY_FAILED`、`ENGINE_RUN_FAILED` 等。
+
+## 8. 测试与验证
+
+```powershell
+.venv\Scripts\python.exe -m pytest -q
+.venv\Scripts\python.exe scripts\dev_smoke.py
+```
+
+首版实测：18 个测试通过；开发模式冒烟通过（真实 uvicorn + 上传 + DEMO 任务 + 合成 PNG + PSD reopen + unload）。详见 `docs/VERIFICATION.md`。
+
+PSD 验证使用 `psd-tools` 1.27.0 的 `PSDImage.new(mode="RGBA")`，因为 `mode="RGB"` 会在 reopen 时丢失图层 alpha；这是阶段 A 探针发现并已修正的实现细节。PSD 断言只代表 psd-tools 可 reopen，不代表 Adobe Photoshop 像素级一致。
+
+## 9. 许可
+
+- 本项目代码：Apache-2.0，见 `LICENSE`。
+- 上游 See-Through 代码：Apache-2.0，不随本项目分发。
+- LayerDiff 3D 权重：HF 标签为 Apache-2.0，但按用户 2026-11-24 许可基线以更严格的 **Open RAIL++-M** 声明；允许商用但受用途限制。
+- Marigold 动漫微调：无独立模型卡，继承底座 **CreativeML Open RAIL++-M**。
+- SAM Body Parsing：按基线 Apache-2.0，可选，未下载。
+- Qwen-Image-Layered：Apache-2.0，20B，仅比较，不接入。
+
+**权重不入库、不随安装包分发。** 本项目不承诺无条件商用，也不代表上游作者背书。完整清单与链接见 `NOTICE`、`THIRD_PARTY_NOTICES.md`、`docs/MODELS.md`。
+
+## 10. 已知限制
+
+- 真实 See-Through 未测；没有权重时只能跑 DEMO。
+- 6GB 无官方支持路径，不承诺。
+- 12GB/16GB 是上游证据 + 待实机验证，不是本项目实测。
+- 参考图仅视觉对照，不参与条件生成。
+- 单任务单图；没有批量队列、撤销栈、多人协作。
+- 真实推理依赖用户自备官方仓库与独立 Python 环境；本项目的 `/api/system/status` 在未安装 torch 时只返回 `torch 未安装`，不伪造 GPU 信息。
+- PSD 只保证 psd-tools 可 reopen 和结构断言，不保证与 Photoshop 完全一致。

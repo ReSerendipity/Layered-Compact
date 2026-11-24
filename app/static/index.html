@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LayerForge-Lite · 动漫插画拆层 / PSD</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">LF</span>
+      <div>
+        <h1>LayerForge-Lite</h1>
+        <p>动漫插画语义拆层 · 图层编辑 · PSD 导出</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="modeChip" class="chip chip-muted">加载中…</span>
+      <button id="refreshBtn" class="btn btn-ghost" type="button">刷新状态</button>
+      <button id="unloadBtn" class="btn btn-ghost" type="button">释放显存</button>
+    </div>
+  </header>
+
+  <div id="demoBanner" class="demo-banner hidden">
+    <strong>DEMO</strong> 当前结果是程序化合成示例，不代表真实拆层；真实 See-Through 模型未运行。
+  </div>
+
+  <main class="layout">
+    <section class="column column-left">
+      <div class="card">
+        <div class="card-head">
+          <h2>输入</h2>
+          <span class="hint">PNG / JPEG · 64–4096px · ≤25MB</span>
+        </div>
+        <div class="upload-grid">
+          <label class="dropzone" id="sourceDrop" for="sourceInput">
+            <input id="sourceInput" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" hidden />
+            <div class="drop-copy">
+              <span class="drop-title">原图</span>
+              <span class="drop-sub">点击或拖入 PNG / JPEG</span>
+            </div>
+            <img id="sourcePreview" class="thumb hidden" alt="原图预览" />
+          </label>
+          <label class="dropzone" id="referenceDrop" for="referenceInput">
+            <input id="referenceInput" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" hidden />
+            <div class="drop-copy">
+              <span class="drop-title">参考图（可选）</span>
+              <span class="drop-sub">仅视觉对照，不参与推理</span>
+            </div>
+            <img id="referencePreview" class="thumb hidden" alt="参考图预览" />
+          </label>
+        </div>
+        <div id="sourceMeta" class="meta-line">尚未导入原图</div>
+        <div id="referenceMeta" class="meta-line muted">尚未导入参考图</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>模型状态</h2>
+          <span class="hint">无权重时明确 NOT_READY</span>
+        </div>
+        <div id="modelList" class="model-list">
+          <p class="muted">正在读取模型清单…</p>
+        </div>
+        <div class="demo-model" id="demoModelCard">
+          <div class="model-head">
+            <span class="model-name">DEMO composite engine</span>
+            <span class="chip chip-ok">READY</span>
+          </div>
+          <p class="model-reason">程序化合成，不需要权重；所有输出强制标 DEMO。</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>参数</h2>
+          <span class="hint">真实 See-Through 生效；DEMO 忽略</span>
+        </div>
+        <div class="form-grid">
+          <label>分辨率
+            <select id="resolution">
+              <option value="768">768</option>
+              <option value="1024">1024</option>
+              <option value="1280" selected>1280（默认）</option>
+            </select>
+          </label>
+          <label>步数
+            <input id="steps" type="number" min="10" max="60" value="30" />
+          </label>
+          <label>种子
+            <input id="seed" type="number" min="0" max="2147483647" value="42" />
+          </label>
+          <label>显存模式
+            <select id="lowVramMode">
+              <option value="bf16" selected>bf16 默认（16GB+）</option>
+              <option value="group_offload">group offload（12GB 紧）</option>
+              <option value="nf4">NF4 量化（8GB）</option>
+              <option value="blockswap">block swap（8GB）</option>
+            </select>
+          </label>
+          <label>深度分辨率
+            <select id="depthResolution">
+              <option value="640">640</option>
+              <option value="720">720</option>
+              <option value="768" selected>768</option>
+            </select>
+          </label>
+          <label>tag 预设
+            <select id="tagPreset">
+              <option value="v3-23" selected>V3 · 23 层</option>
+              <option value="v2-19">V2 · 19 层</option>
+            </select>
+          </label>
+          <label class="check-row">
+            <input id="tblrSplit" type="checkbox" checked />
+            左右拆分（手/耳/眼）
+          </label>
+        </div>
+        <p class="hint">官方 README：bf16 约 12–16GB；12GB 需 group offload；8GB 用 NF4 或 block swap。6GB 无官方支持。</p>
+      </div>
+
+      <div class="card action-card">
+        <div class="action-row">
+          <button id="runRealBtn" class="btn btn-primary" type="button" disabled>真实拆层</button>
+          <button id="runDemoBtn" class="btn btn-secondary" type="button">DEMO 预览</button>
+        </div>
+        <div id="realHint" class="hint warn"></div>
+        <div id="jobPanel" class="job-panel hidden">
+          <div class="job-line">
+            <span id="jobStatus">—</span>
+            <span id="jobProgressText">0%</span>
+          </div>
+          <div class="progress"><div id="jobProgressBar"></div></div>
+          <div id="jobStage" class="meta-line"></div>
+          <button id="cancelBtn" class="btn btn-danger btn-small" type="button">取消任务</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="column column-right">
+      <div class="card preview-card">
+        <div class="card-head">
+          <h2>预览</h2>
+          <div class="tab-row">
+            <button class="tab active" data-mode="composite" type="button">合成</button>
+            <button class="tab" data-mode="layer" type="button">单层</button>
+            <button class="tab" data-mode="depth" type="button">深度</button>
+          </div>
+        </div>
+        <div id="previewFrame" class="checker preview-frame">
+          <span id="previewEmpty" class="preview-empty">导入图片并运行 DEMO 或真实拆层</span>
+          <img id="previewImage" class="preview-image hidden" alt="预览" />
+        </div>
+        <div id="previewCaption" class="meta-line muted">—</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>图层</h2>
+          <span id="layerCount" class="hint">0 层</span>
+        </div>
+        <div id="layerList" class="layer-list">
+          <p class="muted">尚无图层。运行 DEMO 预览可验证图层编辑与 PSD 导出链路。</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>导出</h2>
+          <span class="hint">PSD 导出后自动 reopen 验证</span>
+        </div>
+        <div class="export-row">
+          <button id="exportPng" class="btn btn-secondary" type="button" disabled>合成 PNG</button>
+          <button id="exportPsd" class="btn btn-secondary" type="button" disabled>分层 PSD</button>
+          <button id="sortDepthBtn" class="btn btn-ghost btn-small" type="button" disabled>按深度重排</button>
+        </div>
+        <div id="exportResult" class="export-result"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

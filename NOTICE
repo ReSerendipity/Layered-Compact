@@ -1,0 +1,42 @@
+LayerForge-Lite
+Copyright 2026 ReSerendipity
+
+This project is licensed under the Apache License, Version 2.0 (see LICENSE).
+It is a local, single-user workbench for anime illustration layer decomposition
+and PSD export.  It is not a general text-to-image, instruction-editing, or
+super-resolution product.
+
+UPSTREAM CODE AND MODELS ARE NOT BUNDLED
+----------------------------------------
+No upstream source tree, model weight, LoRA, VAE, dataset or generated asset is
+included in this repository.  The See-Through adapter invokes the official
+Apache-2.0 repository at runtime from a user-provided directory; the official
+code remains under its own license and copyright.
+
+Model weights are downloaded separately by the user and are NOT distributed
+with this project.  The weights below have their own licenses and use
+restrictions; this project's Apache-2.0 license does not override them.
+
+  See-Through (code)                 Apache-2.0
+  LayerDiff 3D weights               Open RAIL++-M (conservative reading; the
+                                     Hugging Face tag says apache-2.0, but this
+                                     SDXL-derived weight is treated as
+                                     Open RAIL++-M per the user's 2026-11-24
+                                     license baseline)
+  Marigold anime fine-tune weights   Open RAIL++-M (inherited from
+                                     prs-eth/marigold-depth-v1-1; the fine-tune
+                                     repository has no standalone model card)
+  SAM Body Parsing weights           Apache-2.0 (per the same baseline)
+  Qwen-Image-Layered                Apache-2.0 (comparison only; 20B, not part
+                                     of the 6-16 GB first-release path)
+
+Open RAIL++-M permits commercial use subject to use restrictions in its
+Attachment A.  This project therefore does not claim "unconditional
+commercial use".  Users are responsible for reading and complying with every
+upstream license before downloading or running a model.
+
+See docs/MODELS.md and THIRD_PARTY_NOTICES.md for URLs, access dates, file
+layout, and per-component license statements.
+
+The project name, this NOTICE, and the DCO sign-off do not imply endorsement by
+any upstream author or model provider.

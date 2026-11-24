@@ -60,14 +60,15 @@ def main() -> int:
     )
     summary: dict = {"checks": [], "server": "127.0.0.1"}
     try:
-        with httpx.Client(timeout=60.0) as client:
+        # trust_env=False：不读取系统/用户代理变量，避免本地回环请求被代理劫持（InvalidURL）
+        with httpx.Client(timeout=60.0, trust_env=False) as client:
             health = wait_health(client)
             summary["health"] = health
             summary["checks"].append({"name": "health", "ok": health.get("status") == "ok"})
 
             index = client.get(f"{BASE}/")
             summary["checks"].append(
-                {"name": "index_html", "ok": index.status_code == 200 and "LayerForge-Lite" in index.text}
+                {"name": "index_html", "ok": index.status_code == 200 and "Layered-Lite" in index.text}
             )
 
             models = client.get(f"{BASE}/api/models").json()
@@ -112,7 +113,7 @@ def main() -> int:
             composite = client.get(f"{BASE}/api/jobs/{job['job_id']}/composite.png")
             composite.raise_for_status()
             summary["checks"].append(
-                {"name": "composite_png", "ok": composite.headers.get("x-layerforge-demo") == "true" and Image.open(io.BytesIO(composite.content)).size == (512, 512)}
+                {"name": "composite_png", "ok": composite.headers.get("x-layered-demo") == "true" and Image.open(io.BytesIO(composite.content)).size == (512, 512)}
             )
 
             png_export = client.post(f"{BASE}/api/jobs/{job['job_id']}/export", json={"format": "png"}).json()

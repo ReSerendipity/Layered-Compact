@@ -1,4 +1,4 @@
-LayerForge-Lite
+Layered-Lite
 Copyright 2026 ReSerendipity
 
 This project is licensed under the Apache License, Version 2.0 (see LICENSE).
@@ -18,14 +18,13 @@ with this project.  The weights below have their own licenses and use
 restrictions; this project's Apache-2.0 license does not override them.
 
   See-Through (code)                 Apache-2.0
-  LayerDiff 3D weights               Open RAIL++-M (conservative reading; the
-                                     Hugging Face tag says apache-2.0, but this
-                                     SDXL-derived weight is treated as
-                                     Open RAIL++-M per the user's 2026-11-24
-                                     license baseline)
-  Marigold anime fine-tune weights   Open RAIL++-M (inherited from
-                                     prs-eth/marigold-depth-v1-1; the fine-tune
-                                     repository has no standalone model card)
+  LayerDiff 3D weights               Open RAIL++-M (HF metadata openrail++;
+                                     model card present; inherits the Open
+                                     RAIL++-M of Animagine XL 4.0 / SDXL and
+                                     the Open RAIL-M of LayerDiffuse)
+  Marigold anime fine-tune weights   Open RAIL++-M (HF metadata openrail++;
+                                     model card present; inherits the Open
+                                     RAIL++-M of Marigold Depth v1.1 / SD2)
   SAM Body Parsing weights           Apache-2.0 (per the same baseline)
   Qwen-Image-Layered                Apache-2.0 (comparison only; 20B, not part
                                      of the 6-16 GB first-release path)

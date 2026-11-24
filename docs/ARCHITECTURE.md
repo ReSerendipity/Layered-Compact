@@ -1,6 +1,6 @@
 # Architecture
 
-LayerForge-Lite is a single-user local web workbench.  It deliberately keeps
+Layered-Lite is a single-user local web workbench.  It deliberately keeps
 the heavy model runtime outside the FastAPI process: the official
 See-Through pipeline runs in a child Python interpreter, and the web process
 only orchestrates, parses the resulting PSD, and serves the UI/artifacts.
@@ -39,7 +39,7 @@ runnable on CPU.
 
 | Module | Responsibility |
 |---|---|
-| `app/config.py` | Root paths, upload limits, model manifest loading, `LAYERFORGE_*` env overrides |
+| `app/config.py` | Root paths, upload limits, model manifest loading, `LAYERED_*` env overrides |
 | `app/errors.py` | Typed `AppError` subclasses mapped to stable HTTP codes |
 | `app/models_registry.py` | Model manifest and preflight state machine; checks official repo, `inference_psd.py`, `model_index.json` markers |
 | `app/adapters/seethrough.py` | Builds official CLI command, streams stdout for progress, terminates on cancel/timeout, parses output PSD and `_depth.psd` |
@@ -101,7 +101,7 @@ Pillow primitives into 7 RGBA layers:
 `DEMO_eyes` → `DEMO_front_hair` → `DEMO_ribbon`
 
 All layers carry `demo=True` and a `depth` value.  The composite endpoint
-stamps a visible `DEMO` label and sets `X-LayerForge-Demo: true`.  PSD/PNG
+stamps a visible `DEMO` label and sets `X-Layered-Demo: true`.  PSD/PNG
 filenames are prefixed `DEMO_`.  The UI displays the notice
 “DEMO 合成示例，不代表真实拆层；真实 See-Through 模型未运行。”  This is a
 pipeline/PSD test fixture, not a model result.

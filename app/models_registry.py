@@ -74,7 +74,7 @@ class ModelRegistry:
         scripts = engine["scripts"]
         script_path = repo / scripts["bf16"]
         if not repo.is_dir():
-            missing.append({"item": "official_repo", "path": str(repo), "hint": "git clone https://github.com/shitagaki-lab/see-through 到该目录，或设置 LAYERFORGE_SEETHROUGH_HOME"})
+            missing.append({"item": "official_repo", "path": str(repo), "hint": "git clone https://github.com/shitagaki-lab/see-through 到该目录，或设置 LAYERED_SEETHROUGH_HOME"})
         elif not script_path.is_file():
             missing.append({"item": "inference_script", "path": str(script_path), "hint": "官方仓库不完整，缺少 inference/scripts/inference_psd.py"})
         weights = {}

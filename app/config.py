@@ -1,7 +1,7 @@
 """Application configuration and paths.
 
 All paths are resolved once at import time.  Tests override the workspace with
-the ``LAYERFORGE_WORKSPACE`` environment variable before importing the app.
+the ``LAYERED_WORKSPACE`` environment variable before importing the app.
 """
 from __future__ import annotations
 
@@ -12,13 +12,13 @@ from typing import Any
 
 import yaml
 
-APP_NAME = "LayerForge-Lite"
+APP_NAME = "Layered-Lite"
 APP_VERSION = "0.1.0"
 STATUS_LABEL = "CODE_READY_MODEL_UNTESTED"
 
 ROOT = Path(__file__).resolve().parent.parent
-CONFIG_PATH = Path(os.environ.get("LAYERFORGE_CONFIG", ROOT / "config" / "models.yaml")).resolve()
-WORKSPACE = Path(os.environ.get("LAYERFORGE_WORKSPACE", ROOT / "workspace")).resolve()
+CONFIG_PATH = Path(os.environ.get("LAYERED_CONFIG", ROOT / "config" / "models.yaml")).resolve()
+WORKSPACE = Path(os.environ.get("LAYERED_WORKSPACE", ROOT / "workspace")).resolve()
 UPLOAD_DIR = WORKSPACE / "uploads"
 ARTIFACT_DIR = WORKSPACE / "artifacts"
 JOB_DIR = WORKSPACE / "jobs"

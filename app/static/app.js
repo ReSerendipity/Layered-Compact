@@ -1,4 +1,4 @@
-/* LayerForge-Lite workbench UI.  No build step, no external dependencies. */
+/* Layered-Lite workbench UI.  No build step, no external dependencies. */
 (() => {
   "use strict";
 

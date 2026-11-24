@@ -1,6 +1,6 @@
 # Third-party notices
 
-LayerForge-Lite does not vendor upstream model code or weights.  The table
+Layered-Lite does not vendor upstream model code or weights.  The table
 below records the third-party components that are either installed as Python
 dependencies or invoked/downloaded separately by the user.  License texts and
 copyright notices remain with their respective owners.
@@ -29,23 +29,21 @@ These are development/runtime dependencies only; they are not model weights.
 | Component | Role | Code license | Weight license | Weight URL |
 |---|---|---|---|---|
 | See-Through | Official inference pipeline and PSD writer | Apache-2.0 | — | https://github.com/shitagaki-lab/see-through |
-| LayerDiff 3D | Anime layer generation | — | Open RAIL++-M (conservative; HF tag says apache-2.0) | https://huggingface.co/layerdifforg/seethroughv0.0.2_layerdiff3d |
-| Marigold anime fine-tune | Depth estimation for ordering | — | Open RAIL++-M (inherited; no standalone model card) | https://huggingface.co/24yearsold/seethroughv0.0.1_marigold |
+| LayerDiff 3D | Anime layer generation | — | Open RAIL++-M (HF metadata openrail++; inherits Animagine XL 4.0 / SDXL and LayerDiffuse) | https://huggingface.co/layerdifforg/seethroughv0.0.2_layerdiff3d |
+| Marigold anime fine-tune | Depth estimation for ordering | — | Open RAIL++-M (HF metadata openrail++; inherits Marigold Depth v1.1 / SD2) | https://huggingface.co/24yearsold/seethroughv0.0.1_marigold |
 | Marigold base | Base depth model / license reference | Apache-2.0 (code) | CreativeML Open RAIL++-M | https://huggingface.co/prs-eth/marigold-depth-v1-1 |
 | SAM Body Parsing | Optional body-part annotation | — | Apache-2.0 (per user baseline) | https://huggingface.co/24yearsold/l2d_sam_iter2 |
 | Qwen-Image-Layered | Comparison only, not connected | Apache-2.0 | Apache-2.0 | https://huggingface.co/Qwen/Qwen-Image-Layered |
 
 ## 3. License notes
 
-- **LayerDiff 3D**: the Hugging Face model card carries the `apache-2.0` tag,
-  but the weight is SDXL-derived.  The user's verified license baseline for
-  2026-11-24 states that LayerDiff 3D and Marigold weights inherit
-  Open RAIL++-M / Open RAIL-M.  This project follows the stricter reading and
-  does not promise unconditional commercial use.
-- **Marigold anime fine-tune**: `24yearsold/seethroughv0.0.1_marigold` has no
-  model card and no standalone license metadata.  Its base model
-  `prs-eth/marigold-depth-v1-1` is CreativeML Open RAIL++-M; the fine-tune is
-  treated as inheriting that license.
+- **LayerDiff 3D**: the Hugging Face metadata is `openrail++` and a model card
+  is present.  The weight inherits the Open RAIL++-M of Animagine XL 4.0 / SDXL
+  and the Open RAIL-M of LayerDiffuse.  This project declares Open RAIL++-M
+  and does not promise unconditional commercial use.
+- **Marigold anime fine-tune**: `24yearsold/seethroughv0.0.1_marigold` carries
+  `openrail++` metadata and has a model card; it inherits the Open RAIL++-M
+  of Marigold Depth v1.1 / SD2.
 - **SAM Body Parsing**: the user's baseline records Apache-2.0.  It is optional
   and is not installed or downloaded by this first release.
 - **Qwen-Image-Layered**: Apache-2.0, 20B parameters, roughly 53.7 GB.  It is

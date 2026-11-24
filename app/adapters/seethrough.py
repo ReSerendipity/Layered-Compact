@@ -3,7 +3,7 @@
 Nothing from upstream is vendored.  The user clones the Apache-2.0 repository
 and downloads the weights; this adapter only invokes the official
 ``inference_psd*.py`` scripts with local model paths, parses the resulting PSD
-and turns its pixel layers into LayerForge layers.
+and turns its pixel layers into Layered layers.
 
 The path is intentionally exercised only when all preflight checks pass.  With
 no weights the adapter raises MODEL_NOT_READY instead of silently pretending to
@@ -122,7 +122,7 @@ class SeeThroughAdapter:
         except OSError as exc:
             raise ModelNotReady(
                 f"无法启动官方脚本解释器: {command[0]}",
-                details={"error": str(exc), "hint": "设置 LAYERFORGE_SEETHROUGH_PYTHON 为官方环境 Python"},
+                details={"error": str(exc), "hint": "设置 LAYERED_SEETHROUGH_PYTHON 为官方环境 Python"},
             ) from exc
 
         tail: list[str] = []

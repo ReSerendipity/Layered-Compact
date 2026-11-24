@@ -173,13 +173,13 @@ def test_demo_job_full_flow_and_psd_export(client):
 
     composite = client.get(f"/api/jobs/{job['job_id']}/composite.png")
     assert composite.status_code == 200
-    assert composite.headers["x-layerforge-demo"] == "true"
+    assert composite.headers["x-layered-demo"] == "true"
     image = Image.open(io.BytesIO(composite.content))
     assert image.size == (512, 512)
 
     depth = client.get(f"/api/jobs/{job['job_id']}/depth.png")
     assert depth.status_code == 200
-    assert depth.headers["x-layerforge-demo"] == "true"
+    assert depth.headers["x-layered-demo"] == "true"
 
     sorted_payload = client.post(f"/api/jobs/{job['job_id']}/sort-by-depth")
     assert sorted_payload.status_code == 200

@@ -1,2 +1,2 @@
-"""LayerForge-Lite application package."""
+"""Layered-Lite application package."""
 __version__ = "0.1.0"

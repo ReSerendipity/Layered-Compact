@@ -2,7 +2,7 @@
 
 Date: 2026-11-24 (UTC+8)
 Host: Windows, local PC `DESKTOP-R3BNNVQ`
-Project: `C:/Users/Doro/APP/repository/LayerForge-Lite`
+Project: `C:/Users/Doro/APP/repository/Layered-Lite`
 Status: `CODE_READY_MODEL_UNTESTED`
 
 No model weight was downloaded.  The real See-Through path is **not** claimed
@@ -32,7 +32,7 @@ satisfied (exit 0).
 Command:
 
 ```powershell
-cd C:\Users\Doro\APP\repository\LayerForge-Lite
+cd C:\Users\Doro\APP\repository\Layered-Lite
 .venv\Scripts\python.exe -m pytest
 ```
 
@@ -58,7 +58,7 @@ Key assertions include:
   returns 500 `PSD_VERIFY_FAILED`, deletes the unverified file, and does not
   append a PSD artifact.
 - DEMO layers are all `demo=True` and `DEMO_`-prefixed; the composite endpoint
-  returns `X-LayerForge-Demo: true`.
+  returns `X-Layered-Demo: true`.
 - Invalid uploads: `.txt` → 415 `UNSUPPORTED_IMAGE`; fake PNG header → 400
   `INVALID_IMAGE`; 32×32 below minimum → 400; resolution 999 → 422
   `VALIDATION_ERROR`.
@@ -80,14 +80,14 @@ Checks (all true):
 
 1. `/api/health` status `ok`; mode `CODE_READY_MODEL_UNTESTED`; See-Through
    `NOT_READY`, DEMO `READY`.
-2. `GET /` contains `LayerForge-Lite`.
+2. `GET /` contains `Layered-Lite`.
 3. `/api/models` reports See-Through `NOT_READY` with missing repo/weights
    hints.
 4. Upload 512×512 PNG succeeds (201).
 5. `POST /api/jobs` mode `demo` returns 202; poll reaches `SUCCEEDED`,
    progress 100, engine `DEMO`, 7 layers.
 6. All returned layers have `DEMO_` names and `demo: true`.
-7. `/composite.png` returns 512×512 PNG and `X-LayerForge-Demo: true`.
+7. `/composite.png` returns 512×512 PNG and `X-Layered-Demo: true`.
 8. PNG export returns a non-empty artifact.
 9. PSD export reopens and verifies: layer count 7, PSD size 512×512, all 10
    checks true.
@@ -139,7 +139,7 @@ Before writing `app/pipeline/psd_export.py`, a probe was run with psd-tools
 ## 7. Reproduce
 
 ```powershell
-cd C:\Users\Doro\APP\repository\LayerForge-Lite
+cd C:\Users\Doro\APP\repository\Layered-Lite
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m pytest
 .venv\Scripts\python.exe scripts\dev_smoke.py

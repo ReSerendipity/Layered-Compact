@@ -1,4 +1,4 @@
-# LayerForge-Lite
+# Layered-Lite
 
 本地动漫插画**图层拆分 + PSD 导出**工作台。输入一张动漫插画，使用 See-Through（LayerDiff 3D + Marigold）拆成语义 RGBA 图层，在浏览器里编辑图层，并导出可 reopen 验证的 PNG/PSD。
 
@@ -22,7 +22,7 @@
 - 图层列表：显示/隐藏、重命名、上下排序、按深度重排、透明棋盘格预览、单层 PNG 下载。
 - 合成 PNG；PSD 导出后自动 reopen，做画布、层数、名称、bbox、可见性、alpha、透明像素、合成采样共 10 项断言。
 - 参数面板（分辨率、步数、seed、低显存档、深度分辨率、TBLR 拆分、超时）、任务进度、取消、超时、显存/进程释放接口。
-- DEMO 模式：7 个程序化图层，全部 `DEMO_` 前缀 + 画面水印 + `X-LayerForge-Demo: true` 响应头，不冒充真实拆层。
+- DEMO 模式：7 个程序化图层，全部 `DEMO_` 前缀 + 画面水印 + `X-Layered-Demo: true` 响应头，不冒充真实拆层。
 - 任务队列单 worker 串行执行，避免两个大模型任务同时抢占显存。
 
 ## 3. 快速开始（无需权重）
@@ -30,7 +30,7 @@
 前置：Windows + Python 3.12（本项目在 `C:\Python312\python.exe` 下验证）。
 
 ```powershell
-cd C:\Users\Doro\APP\repository\LayerForge-Lite
+cd C:\Users\Doro\APP\repository\Layered-Lite
 C:\Python312\python.exe -m venv .venv
 .venv\Scripts\python.exe -m pip install -U pip
 .venv\Scripts\pip.exe install -r requirements.txt
@@ -59,7 +59,7 @@ C:\Python312\python.exe -m venv .venv
 1. 克隆官方仓库到 `external/see-through`。
 2. 在**独立环境**安装官方依赖（torch 2.8 + cu128、diffusers 0.37 等），不要把 torch 装进本项目轻量 `.venv`。
 3. 下载 LayerDiff 3D 与 Marigold 微调权重到 `models/seethrough/...`。
-4. 设置 `LAYERFORGE_SEETHROUGH_HOME`、`LAYERFORGE_SEETHROUGH_PYTHON`、`LAYERFORGE_LAYERDIFF_PATH`、`LAYERFORGE_MARIGOLD_PATH`（默认值见 `docs/MODELS.md`）。
+4. 设置 `LAYERED_SEETHROUGH_HOME`、`LAYERED_SEETHROUGH_PYTHON`、`LAYERED_LAYERDIFF_PATH`、`LAYERED_MARIGOLD_PATH`（默认值见 `docs/MODELS.md`）。
 5. 启动服务，点 **预检并加载**，状态变 `READY` 后运行真实拆层。
 
 适配层只调用官方 `inference/scripts/inference_psd*.py`，不 vendor、不修改上游代码；`--repo_id_layerdiff` / `--repo_id_depth` 传本地权重路径。
@@ -81,7 +81,7 @@ C:\Python312\python.exe -m venv .venv
 ## 6. 目录结构
 
 ```text
-LayerForge-Lite/
+Layered-Lite/
   app/
     api.py                 # HTTP 路由、上传、图层编辑、导出
     main.py                # FastAPI 入口，只由 run 脚本绑定 127.0.0.1
@@ -145,8 +145,8 @@ PSD 验证使用 `psd-tools` 1.27.0 的 `PSDImage.new(mode="RGBA")`，因为 `mo
 
 - 本项目代码：Apache-2.0，见 `LICENSE`。
 - 上游 See-Through 代码：Apache-2.0，不随本项目分发。
-- LayerDiff 3D 权重：HF 标签为 Apache-2.0，但按用户 2026-11-24 许可基线以更严格的 **Open RAIL++-M** 声明；允许商用但受用途限制。
-- Marigold 动漫微调：无独立模型卡，继承底座 **CreativeML Open RAIL++-M**。
+- LayerDiff 3D 权重：HF metadata 为 `openrail++`（有模型卡），继承 Animagine XL 4.0 / SDXL 的 **Open RAIL++-M** 与 LayerDiffuse 的 Open RAIL-M；允许商用但受用途限制。
+- Marigold 动漫微调：HF metadata 为 `openrail++`（有模型卡），继承 Marigold Depth v1.1 / SD2 的 **Open RAIL++-M**。
 - SAM Body Parsing：按基线 Apache-2.0，可选，未下载。
 - Qwen-Image-Layered：Apache-2.0，20B，仅比较，不接入。
 

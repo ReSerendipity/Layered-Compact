@@ -10,9 +10,9 @@
 
 | 模型 | 角色 | 上游代码 / 许可 | 权重仓库 / 许可 | 体积 | 首版是否接入 |
 |---|---|---|---|---|---|
-| See-Through（LayerDiff 3D + Marigold） | 动漫插画拆层主路径 | https://github.com/shitagaki-lab/see-through · Apache-2.0 | `layerdifforg/seethroughv0.0.2_layerdiff3d` + `24yearsold/seethroughv0.0.1_marigold` · Open RAIL++-M（保守口径） | 约 12.6 GB（9.5 + 3.1） | 是（子进程调用官方脚本） |
+| See-Through（LayerDiff 3D + Marigold） | 动漫插画拆层主路径 | https://github.com/shitagaki-lab/see-through · Apache-2.0 | `layerdifforg/seethroughv0.0.2_layerdiff3d` + `24yearsold/seethroughv0.0.1_marigold` · Open RAIL++-M | 约 12.6 GB（9.5 + 3.1） | 是（子进程调用官方脚本） |
 | SAM Body Parsing | 可选身体部位解析 | 上游为 See-Through 可选 annotator | `24yearsold/l2d_sam_iter2` · Apache-2.0（用户基线） | 约 1.3 GB | 否（预检清单保留） |
-| Marigold anime fine-tune | 深度预览/排序辅助 | https://github.com/prs-eth/Marigold · Apache-2.0 | `24yearsold/seethroughv0.0.1_marigold` · Open RAIL++-M（继承） | 约 3.1 GB | 只读深度 PSD，不单独推理 |
+| Marigold anime fine-tune | 深度预览/排序辅助 | https://github.com/prs-eth/Marigold · Apache-2.0 | `24yearsold/seethroughv0.0.1_marigold` · Open RAIL++-M | 约 3.1 GB | 只读深度 PSD，不单独推理 |
 | Qwen-Image-Layered | 仅能力比较 | https://huggingface.co/Qwen/Qwen-Image-Layered · Apache-2.0 | 同仓库 · Apache-2.0 | 约 53.7 GB / 20B | 否（不接入 6–16GB 首版） |
 | DEMO | 程序化合成演示 | 本项目代码 · Apache-2.0 | 无需权重 | 0 | 是（强制 `DEMO_`/水印） |
 
@@ -30,18 +30,17 @@
 ### 2.2 LayerDiff 3D 权重
 
 - URL：https://huggingface.co/layerdifforg/seethroughv0.0.2_layerdiff3d
-- HF 模型卡标签写 `apache-2.0`。
-- 但该权重是 SDXL 架构衍生权重；用户 2026-11-24 已核许可基线明确要求“LayerDiff 3D 与 Marigold 权重继承 Open RAIL++-M / Open RAIL-M”。
-- 本项目按**更严格**的 Open RAIL++-M 声明：允许商用，但受用途限制；不承诺无条件商用。
+- HF metadata 为 `openrail++`，且**有模型卡**。
+- 继承链条：Animagine XL 4.0 / SDXL 的 Open RAIL++-M，以及 LayerDiffuse 的 Open RAIL-M。
+- 本项目按 **Open RAIL++-M** 声明：允许商用，但受用途限制（Attachment A）；不承诺无条件商用。
 - 体积：约 9.5 GB（第三方下载实测口径）；全景文档另有 7.9 GB 口径。两者不冲突，均为下载体积估算。
 
 ### 2.3 Marigold 动漫微调权重
 
 - URL：https://huggingface.co/24yearsold/seethroughv0.0.1_marigold
-- 该仓库**没有模型卡**，没有独立许可元数据。
-- 底座：https://huggingface.co/prs-eth/marigold-depth-v1-1 ，CreativeML Open RAIL++-M。
-- 因此本项目按继承的 Open RAIL++-M 声明，体积约 3.1 GB。
-- `layerdifforg/seethroughv0.0.1_marigold` 页面显示 “No model card”，不能据此推导出更宽松的许可。
+- HF metadata 为 `openrail++`，且**有模型卡**。
+- 继承链条：Marigold Depth v1.1 / SD2 的 Open RAIL++-M。
+- 因此本项目按 Open RAIL++-M 声明，体积约 3.1 GB。
 
 ### 2.4 SAM Body Parsing
 
@@ -79,7 +78,7 @@
 ### 4.1 官方代码
 
 ```powershell
-cd C:\Users\Doro\APP\repository\LayerForge-Lite
+cd C:\Users\Doro\APP\repository\Layered-Lite
 git clone https://github.com/shitagaki-lab/see-through external/see-through
 ```
 
@@ -108,7 +107,7 @@ hf download 24yearsold/l2d_sam_iter2 --local-dir models/seethrough/sam_body
 官方管线依赖 PyTorch 2.8 + CUDA 128、diffusers 0.37、transformers 5.0 等，**不要装进本项目的轻量 `.venv`**。建议在官方仓库内另建环境，然后：
 
 ```powershell
-$env:LAYERFORGE_SEETHROUGH_PYTHON = "C:\path\to\see-through\.venv\Scripts\python.exe"
+$env:LAYERED_SEETHROUGH_PYTHON = "C:\path\to\see-through\.venv\Scripts\python.exe"
 ```
 
 本项目只通过子进程调用这个解释器，不向项目 `.venv` 安装 torch。
@@ -117,14 +116,14 @@ $env:LAYERFORGE_SEETHROUGH_PYTHON = "C:\path\to\see-through\.venv\Scripts\python
 
 | 变量 | 默认 | 用途 |
 |---|---|---|
-| `LAYERFORGE_SEETHROUGH_HOME` | `external/see-through` | 官方仓库目录 |
-| `LAYERFORGE_SEETHROUGH_PYTHON` | `python` | 运行官方脚本的独立环境解释器 |
-| `LAYERFORGE_LAYERDIFF_PATH` | `models/seethrough/layerdiff3d` | LayerDiff 3D 权重目录 |
-| `LAYERFORGE_MARIGOLD_PATH` | `models/seethrough/marigold` | Marigold 微调权重目录 |
-| `LAYERFORGE_SAM_BODY_PATH` | `models/seethrough/sam_body` | 可选 SAM 权重目录 |
-| `LAYERFORGE_QWEN_LAYERED_PATH` | `models/qwen-image-layered` | 仅比较，不接入 |
-| `LAYERFORGE_WORKSPACE` | `workspace` | 上传/任务/产物目录 |
-| `LAYERFORGE_CONFIG` | `config/models.yaml` | 模型清单 |
+| `LAYERED_SEETHROUGH_HOME` | `external/see-through` | 官方仓库目录 |
+| `LAYERED_SEETHROUGH_PYTHON` | `python` | 运行官方脚本的独立环境解释器 |
+| `LAYERED_LAYERDIFF_PATH` | `models/seethrough/layerdiff3d` | LayerDiff 3D 权重目录 |
+| `LAYERED_MARIGOLD_PATH` | `models/seethrough/marigold` | Marigold 微调权重目录 |
+| `LAYERED_SAM_BODY_PATH` | `models/seethrough/sam_body` | 可选 SAM 权重目录 |
+| `LAYERED_QWEN_LAYERED_PATH` | `models/qwen-image-layered` | 仅比较，不接入 |
+| `LAYERED_WORKSPACE` | `workspace` | 上传/任务/产物目录 |
+| `LAYERED_CONFIG` | `config/models.yaml` | 模型清单 |
 
 ## 6. 官方低显存模式
 

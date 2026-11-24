@@ -18,7 +18,7 @@ from app.api import job_manager, registry, router
 from app.config import APP_NAME, APP_VERSION, ROOT, STATUS_LABEL, ensure_dirs
 from app.errors import AppError
 
-logger = logging.getLogger("layerforge")
+logger = logging.getLogger("layered")
 
 
 @asynccontextmanager

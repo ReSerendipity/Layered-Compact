@@ -8,15 +8,15 @@ import tempfile
 import pytest
 from PIL import Image, ImageDraw
 
-_TMP_WORKSPACE = tempfile.mkdtemp(prefix="layerforge_test_ws_")
-os.environ["LAYERFORGE_WORKSPACE"] = _TMP_WORKSPACE
+_TMP_WORKSPACE = tempfile.mkdtemp(prefix="layered_test_ws_")
+os.environ["LAYERED_WORKSPACE"] = _TMP_WORKSPACE
 for name in (
-    "LAYERFORGE_SEETHROUGH_HOME",
-    "LAYERFORGE_SEETHROUGH_PYTHON",
-    "LAYERFORGE_LAYERDIFF_PATH",
-    "LAYERFORGE_MARIGOLD_PATH",
-    "LAYERFORGE_SAM_BODY_PATH",
-    "LAYERFORGE_QWEN_LAYERED_PATH",
+    "LAYERED_SEETHROUGH_HOME",
+    "LAYERED_SEETHROUGH_PYTHON",
+    "LAYERED_LAYERDIFF_PATH",
+    "LAYERED_MARIGOLD_PATH",
+    "LAYERED_SAM_BODY_PATH",
+    "LAYERED_QWEN_LAYERED_PATH",
 ):
     os.environ.pop(name, None)
 

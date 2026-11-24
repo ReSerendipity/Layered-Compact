@@ -1,4 +1,4 @@
-"""HTTP API for the local LayerForge-Lite workbench."""
+"""HTTP API for the local Layered-Lite workbench."""
 from __future__ import annotations
 
 import hashlib
@@ -452,7 +452,7 @@ def composite_png(job_id: str, include_hidden: bool = False) -> Response:
     image.save(buffer, "PNG")
     headers = {"Cache-Control": "no-store"}
     if job.demo:
-        headers["X-LayerForge-Demo"] = "true"
+        headers["X-Layered-Demo"] = "true"
     return Response(content=buffer.getvalue(), media_type="image/png", headers=headers)
 
 
@@ -466,7 +466,7 @@ def depth_png(job_id: str) -> Response:
     image.save(buffer, "PNG")
     headers = {"Cache-Control": "no-store"}
     if job.demo:
-        headers["X-LayerForge-Demo"] = "true"
+        headers["X-Layered-Demo"] = "true"
     return Response(content=buffer.getvalue(), media_type="image/png", headers=headers)
 
 
@@ -487,13 +487,13 @@ def export_job(job_id: str, body: ExportRequest) -> dict:
         image = composite_layers(job.layers, job.canvas_size)
         if job.demo:
             image = stamp_demo(image)
-        filename = f"{prefix}layerforge_{job.id[:8]}.png"
+        filename = f"{prefix}layered_{job.id[:8]}.png"
         path = artifact_dir / filename
         image.save(path, "PNG")
         record = _register_artifact(job, path, filename, "image/png", "png", None)
         return {"artifact": record.public()}
 
-    filename = f"{prefix}layerforge_{job.id[:8]}.psd"
+    filename = f"{prefix}layered_{job.id[:8]}.psd"
     path = artifact_dir / filename
     export_psd(path, job.layers, job.canvas_size)
     verification = verify_psd(path, job.layers, job.canvas_size)

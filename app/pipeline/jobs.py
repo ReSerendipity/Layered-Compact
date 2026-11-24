@@ -110,7 +110,7 @@ class JobManager:
         self._runner = runner
         self._jobs: dict[str, Job] = {}
         self._lock = threading.RLock()
-        self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="layerforge-job")
+        self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="layered-job")
 
     def submit(
         self,

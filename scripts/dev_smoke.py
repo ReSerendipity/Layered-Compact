@@ -4,15 +4,25 @@ Starts the real uvicorn server on 127.0.0.1, checks the HTML page, exercises
 upload -> DEMO job -> layer edit -> composite PNG -> PSD export + reopen
 verification -> unload, and shuts the server down.  It exits non-zero if any
 step fails.
+
+The run asserts the See-Through ``NOT_READY`` contract, so before the server
+starts the model weight paths are pointed at a throw-away empty directory.
+That keeps the assertion valid on a machine that already holds real weights
+under ``models/`` without touching them; the previous environment values are
+restored when the run ends.
 """
 from __future__ import annotations
 
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -21,6 +31,14 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parent.parent
 PORT = 8877
 BASE = f"http://127.0.0.1:{PORT}"
+
+# 权重环境变量：冒烟断言 NOT_READY，启动服务前统一指向临时空目录，
+# 避免 models/ 下的真实权重把预检变成 READY（真实权重只做隔离，不删除、不改名）。
+MODEL_PATH_ENV = (
+    "LAYERED_LAYERDIFF_PATH",
+    "LAYERED_MARIGOLD_PATH",
+    "LAYERED_QWEN_LAYERED_PATH",
+)
 
 
 def make_image(width=512, height=512) -> bytes:
@@ -47,7 +65,39 @@ def wait_health(client: httpx.Client, timeout=30.0) -> dict:
     raise RuntimeError(f"server did not become healthy: {last_error}")
 
 
+@contextmanager
+def isolated_model_paths() -> Iterator[Path]:
+    """Point every model weight path at a temporary empty directory.
+
+    Yields the temporary root.  Each ``MODEL_PATH_ENV`` variable maps to its own
+    empty sub-directory, so no ``model_index.json`` exists and the preflight has
+    to report ``NOT_READY`` on a machine both with and without real weights.
+    Previous values are restored and the directory removed on exit.
+    """
+    root = Path(tempfile.mkdtemp(prefix="layered_smoke_nomodels_"))
+    previous: dict[str, str | None] = {}
+    try:
+        for name in MODEL_PATH_ENV:
+            previous[name] = os.environ.get(name)
+            target = root / name.lower()
+            target.mkdir(parents=True, exist_ok=True)
+            os.environ[name] = str(target)
+        yield root
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def main() -> int:
+    with isolated_model_paths() as models_root:
+        return run_checks(models_root)
+
+
+def run_checks(models_root: Path) -> int:
     env = dict(os.environ)
     env["PYTHONUNBUFFERED"] = "1"
     process = subprocess.Popen(
@@ -58,7 +108,15 @@ def main() -> int:
         text=True,
         env=env,
     )
-    summary: dict = {"checks": [], "server": "127.0.0.1"}
+    summary: dict = {
+        "checks": [],
+        "server": "127.0.0.1",
+        "model_isolation": {
+            "active": True,
+            "root": str(models_root),
+            "vars": list(MODEL_PATH_ENV),
+        },
+    }
     try:
         # trust_env=False：不读取系统/用户代理变量，避免本地回环请求被代理劫持（InvalidURL）
         with httpx.Client(timeout=60.0, trust_env=False) as client:

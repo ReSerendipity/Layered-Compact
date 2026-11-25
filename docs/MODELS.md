@@ -112,6 +112,8 @@ $env:LAYERED_SEETHROUGH_PYTHON = "C:\path\to\see-through\.venv\Scripts\python.ex
 
 本项目只通过子进程调用这个解释器，不向项目 `.venv` 安装 torch。
 
+官方脚本以 `utils.*` 引用 `common/` 下的模块；适配器会为子进程注入 `PYTHONPATH=<repo>/common`，因此不依赖该环境里 `live2d_common` 的 editable 安装。每次任务的官方脚本 stdout 会写入任务目录的 `engine_out/engine.log`。
+
 ## 5. 环境变量
 
 | 变量 | 默认 | 用途 |
@@ -138,9 +140,9 @@ $env:LAYERED_SEETHROUGH_PYTHON = "C:\path\to\see-through\.venv\Scripts\python.ex
 
 ## 7. 未测项
 
-- 未下载权重：LayerDiff 3D、Marigold 微调、SAM、Qwen 均未下载。
-- 未执行真实 See-Through 推理；`/api/models` 中 See-Through 为 `NOT_READY`。
-- 未验证 8/12/16 GB 实机峰值与耗时。
+- 权重不入库；本机 `models/` 下的 LayerDiff 3D、Marigold 为用户自备，SAM、Qwen 未下载。
+- 真实 See-Through 只在本机 512 / `--group_offload` 闭环（CLI 与 Web 工作台各一次）；1280/1024 未测。
+- 512 档实测：`nvidia-smi` 采样峰值 10,400 MiB，Web 闭环耗时 337 s；1280 与 8/16GB 档峰值未测。
 - 未验证 bitsandbytes NF4 在本机 Windows 的可用性。
 - 未验证官方脚本全部参数组合；只按官方 `inference_psd.py` 的参数名接入。
 - PSD 只验证了 psd-tools 1.27.0 的 reopen 结构；未与 Adobe Photoshop 做像素级比对。

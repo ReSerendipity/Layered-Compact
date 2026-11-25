@@ -102,9 +102,7 @@ class SeeThroughAdapter:
             command.append("--group_offload")
 
         reporter.update(20, "engine_start", f"启动官方脚本: {script.name} ({mode})")
-        env = dict(os.environ)
-        env["PYTHONUNBUFFERED"] = "1"
-        env["PYTHONIOENCODING"] = "utf-8"
+        env = self._engine_env(repo)
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         try:
             process = subprocess.Popen(
@@ -127,6 +125,7 @@ class SeeThroughAdapter:
 
         tail: list[str] = []
         line_queue: queue.Queue[str | None] = queue.Queue()
+        engine_log = out_dir / "engine.log"
 
         def pump() -> None:
             assert process.stdout is not None
@@ -138,6 +137,7 @@ class SeeThroughAdapter:
 
         reader = threading.Thread(target=pump, daemon=True)
         reader.start()
+        log_handle = engine_log.open("w", encoding="utf-8", errors="replace")
         try:
             while True:
                 reporter.check()
@@ -149,6 +149,8 @@ class SeeThroughAdapter:
                     continue
                 if item is None:
                     break
+                log_handle.write(item)
+                log_handle.flush()
                 line = item.rstrip()
                 if line:
                     tail.append(line)
@@ -167,6 +169,8 @@ class SeeThroughAdapter:
         except (JobCancelled, JobTimeout):
             self._terminate(process)
             raise
+        finally:
+            log_handle.close()
 
         if process.returncode != 0:
             raise EngineRunFailed(
@@ -176,7 +180,7 @@ class SeeThroughAdapter:
 
         psd_path = self._find_psd(out_dir, input_path.stem)
         reporter.update(88, "psd_parse", f"读取 PSD: {psd_path.name}")
-        layers, depth_psd = self._read_psd(psd_path, layer_dir)
+        layers, depth_psd, canvas = self._read_psd(psd_path, layer_dir)
         if not layers:
             raise EngineRunFailed(
                 "官方 PSD 中没有可读取的像素图层",
@@ -184,9 +188,10 @@ class SeeThroughAdapter:
             )
         return {
             "layers": layers,
-            "canvas": [int(psd.size[0]), int(psd.size[1])],
+            "canvas": [int(canvas[0]), int(canvas[1])],
             "psd_path": str(psd_path),
             "depth_psd": str(depth_psd) if depth_psd else None,
+            "engine_log": str(engine_log),
             "stdout_tail": tail[-20:],
         }
 
@@ -195,6 +200,17 @@ class SeeThroughAdapter:
         return {"released": True, "mode": "subprocess", "state": "READY"}
 
     # ---------------------------------------------------------------- helpers
+    @staticmethod
+    def _engine_env(repo: Path) -> dict[str, str]:
+        """官方脚本以 `utils.*` 引用 repo/common 下的模块；随附 venv 的 editable 安装可能失效。"""
+        env = dict(os.environ)
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        common = str(repo / "common")
+        existing = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{common}{os.pathsep}{existing}" if existing else common
+        return env
+
     @staticmethod
     def _terminate(process: subprocess.Popen) -> None:
         if process.poll() is not None:
@@ -222,7 +238,7 @@ class SeeThroughAdapter:
             )
         return max(candidates, key=lambda path: path.stat().st_mtime)
 
-    def _read_psd(self, psd_path: Path, layer_dir: Path) -> tuple[list[Layer], Path | None]:
+    def _read_psd(self, psd_path: Path, layer_dir: Path) -> tuple[list[Layer], Path | None, tuple[int, int]]:
         depth_psd = psd_path.with_name(f"{psd_path.stem}_depth.psd")
         depth_map: dict[str, float] = {}
         if depth_psd.is_file():
@@ -266,7 +282,7 @@ class SeeThroughAdapter:
             layer.meta["source"] = "official-see-through-psd"
             layers.append(layer)
             index += 1
-        return layers, depth_psd if depth_psd.is_file() else None
+        return layers, depth_psd if depth_psd.is_file() else None, (int(psd.width), int(psd.height))
 
     @staticmethod
     def _to_rgba(arr: np.ndarray) -> np.ndarray | None:

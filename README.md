@@ -4,7 +4,7 @@
 
 > 当前状态：**`MODEL_TESTED`（真实 See-Through，本机 512 / `--group_offload`）**
 >
-> 2026-11-25 已用真实 LayerDiff 3D + Marigold 微调权重跑通官方 `inference_psd.py`，导出并 reopen 验证了 16 层 PSD，峰值显存 10.4GB（RTX 5070 Ti Laptop 12GB）。范围仅限 CLI 路径、512 分辨率、单张官方示例图；Web 工作台的真实任务链路、1024/1280 分辨率与 TBLR 细分仍未回归。应用内 `/api/health` 的 `mode` 字段仍为 `CODE_READY_MODEL_UNTESTED`（权重不随仓库分发，运行时状态由预检决定）。界面里的 `DEMO` 仍是程序化合成示例，不代表真实拆层结果。
+> 2026-11-25 已用真实 LayerDiff 3D + Marigold 微调权重跑通官方 `inference_psd.py`，导出并 reopen 验证了 16 层 PSD，峰值显存 10.4GB（RTX 5070 Ti Laptop 12GB）。范围仅限 512 分辨率、单张官方示例图；CLI 与 Web 工作台真实任务链路均在该档闭环，1024/1280 分辨率与 TBLR 细分仍未回归。应用内 `/api/health` 的 `mode` 字段仍为 `CODE_READY_MODEL_UNTESTED`（权重不随仓库分发，运行时状态由预检决定）。界面里的 `DEMO` 仍是程序化合成示例，不代表真实拆层结果。
 
 ## 1. 产品边界
 
@@ -76,7 +76,7 @@ external\see-through\.venv\Scripts\python.exe scripts\run_seethrough_real.py `
 - 权重：`layerdifforg/seethroughv0.0.2_layerdiff3d`（24 文件，9.462 GiB）+ `24yearsold/seethroughv0.0.1_marigold`（16 文件，3.051 GiB），`HF_ENDPOINT=https://hf-mirror.com` 分段续传，全部对 HF LFS SHA256 逐个校验通过；未下载 SAM、Qwen-Image-Layered。
 - 结果：exit 0；总耗时 340.3s（LayerDiff 307.0s + Marigold 32.0s + PSD 1.3s）；`torch` 峰值分配 9868 MiB / 保留 10216 MiB，`nvidia-smi` 采样峰值 10400 MiB。
 - 产物：16 层 RGBA PSD + 16 层深度 PSD；psd-tools reopen 断言（画布 512×512、层数、名称、bbox、可见性、alpha、透明像素、深度降序）全过；PSD 合成与输入图 MAE 2.42/255。
-- **未测**：1280/1024 分辨率、TBLR 左右拆分（hair 细分走 LaMa，未下载该权重）、SAM body parsing、NF4 / block swap 路径、Web 端真实任务链路。
+- **未测**：1280/1024 分辨率、TBLR 左右拆分（hair 细分走 LaMa，未下载该权重）、SAM body parsing、NF4 / block swap 路径。
 
 明细与哈希见 `reports/layered/phase-c.md`。
 
@@ -151,7 +151,7 @@ Layered-Compact/
 .venv\Scripts\python.exe scripts\dev_smoke.py
 ```
 
-首版实测：18 个测试通过；开发模式冒烟通过（真实 uvicorn + 上传 + DEMO 任务 + 合成 PNG + PSD reopen + unload）。详见 `docs/VERIFICATION.md`。
+首版实测：21 个测试通过；开发模式冒烟通过（真实 uvicorn + 上传 + DEMO 任务 + 合成 PNG + PSD reopen + unload）。详见 `docs/VERIFICATION.md`。
 
 真实推理实测（2026-11-25，512 / `--group_offload`）：
 
@@ -177,7 +177,7 @@ PSD 验证使用 `psd-tools` 1.27.0 的 `PSDImage.new(mode="RGBA")`，因为 `mo
 
 ## 10. 已知限制
 
-- 真实 See-Through 未测；没有权重时只能跑 DEMO。
+- 真实 See-Through 只在本机 512 / `--group_offload` 验证；1280/1024、TBLR、NF4、block swap 未测；没有权重时只能跑 DEMO。
 - 6GB 无官方支持路径，不承诺。
 - 12GB/16GB 是上游证据 + 待实机验证，不是本项目实测。
 - 参考图仅视觉对照，不参与条件生成。

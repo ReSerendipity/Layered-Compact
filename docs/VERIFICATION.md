@@ -3,12 +3,11 @@
 Date: 2026-11-24 (UTC+8)
 Host: Windows, local PC `DESKTOP-R3BNNVQ`
 Project: `C:/Users/Doro/APP/repository/Layered-Compact`
-Status: `MODEL_TESTED` (real See-Through at 512 on this host; app runtime
-label still `CODE_READY_MODEL_UNTESTED` until the web path is re-tested)
+Status: `MODEL_TESTED` (real See-Through at 512 on this host; CLI §8 and web
+workbench §9.  App runtime label `CODE_READY_MODEL_UNTESTED` is unchanged.)
 
-No model weight was downloaded.  The real See-Through path is **not** claimed
-as tested.  This record is intentionally limited to what can be reproduced
-without weights.
+Weights are user-supplied under `models/` and never committed; see §8 for the
+download record.  §9 records the web-workbench acceptance with real weights.
 
 ## 1. Environment
 
@@ -214,5 +213,44 @@ and again under the project venv's 1.27.0:
   `reconstruction.png`: MAE 1.24/255.
 
 Not covered: 1024/1280 resolution, `--tblr_split` (hair split calls LaMa, which
-was not downloaded), SAM body parsing, NF4 / block-swap paths, and the web
-workbench job path with real weights.
+was not downloaded), SAM body parsing, and NF4 / block-swap paths.  The web
+workbench path is covered separately in §9.
+
+## 9. Web workbench acceptance with real weights (2026-11-25)
+
+Same host and weights as §8.  Service bound to `127.0.0.1:8875`; the state
+endpoint reported See-Through `READY` with `missing=[]`.  Browser: system Edge
+via Playwright (channel `msedge`, headless, 1440×1000).
+
+Command:
+
+```powershell
+.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8875
+C:/Users/Doro/APP/repository/VOSR2-Flash/.venv/Scripts/python.exe scripts/browser_real.py `
+  --base-url http://127.0.0.1:8875 `
+  --input results\real-20261125-092906\input_test_image.png `
+  --output-dir results\browser-real-<ts> --timeout 1800
+```
+
+The run selects 512 in `#resolution`, `group_offload` in `#lowVramMode`, clears
+`#tblrSplit`, uploads through `#sourceInput`, clicks `#runRealBtn`, waits for
+`已完成` and >1 layer row, exports PSD and downloads it through the page.
+
+Result: job `SUCCEEDED` (engine `SEE_THROUGH`, 16 layers, canvas 512×512) in
+275 s; `acceptance.json` `ok=true` with all real-stage assertions true
+(`resolution_512_sent=true`, `sent=512`, `no_demo=true`, `artifact_valid=true`,
+`no_third_party_requests=true`).  GPU sampled every 3 s peaked at 10,354 MiB
+(free min 1,591 MiB).  Downloaded `layered_<job>.psd` is 1,450,434 bytes,
+sha256 `36f79b25632adc7a1383dbb2292489fb3c908d29a589883ece5e4ba7937e660a`,
+equal to the server-side artifact; reopened under psd-tools 1.27.0 with 16
+pixel layers, 512×512 canvas and non-empty composite.  Console had only the
+pre-existing `/favicon.ico` 404; `pageerror.log` is empty.
+
+Two adapter defects were found on this path and fixed: the engine subprocess
+needed `common/` on `PYTHONPATH` (the bundled venv's `live2d_common` editable
+install pointed outside this checkout), and the canvas size was read from a
+variable local to `_read_psd`.  Engine stdout now persists to
+`engine_out/engine.log`.
+
+Not covered here: 1024/1280, `--tblr_split`, NF4 / block swap, SAM body
+parsing, multi-image batches, and Photoshop-side comparison.

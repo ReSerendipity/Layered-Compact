@@ -27,3 +27,9 @@ Thumbs.db
 
 # Real-run outputs (weights are user-supplied, results are large binaries)
 results/
+
+# Desktop shell build artifacts (Tauri)
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+

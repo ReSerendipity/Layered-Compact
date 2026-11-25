@@ -195,6 +195,8 @@ class ModelRegistry:
                     "state": self._states.get(model_id, "NOT_READY"),
                     "state_reason": self._reasons.get(model_id, ""),
                     "missing": preflight.get("missing", []),
+                    "repo_dir": preflight.get("repo_dir", ""),
+                    "python": preflight.get("python", ""),
                     "optional_capabilities": preflight.get("optional", []),
                     "weights": weights,
                     "total_size_gb": round(total, 1),

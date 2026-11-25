@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-models-dir"
+description = "Enables the open_models_dir command without any pre-configured scope."
+commands.allow = ["open_models_dir"]
+
+[[permission]]
+identifier = "deny-open-models-dir"
+description = "Denies the open_models_dir command without any pre-configured scope."
+commands.deny = ["open_models_dir"]

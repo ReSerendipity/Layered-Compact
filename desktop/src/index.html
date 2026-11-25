@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Layered-Compact 正在启动</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0a0f1c;
+    --card: #101a2e;
+    --line: #22304a;
+    --text: #e8eefb;
+    --muted: #8fa1bd;
+    --accent: #6366f1;
+    --accent2: #a855f7;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --err: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    background: radial-gradient(1200px 700px at 15% 0%, #1b1b46 0%, var(--bg) 60%);
+    color: var(--text);
+  }
+  .card {
+    width: min(600px, 92vw); padding: 32px 32px 24px;
+    background: linear-gradient(180deg, rgba(32,36,72,.92), rgba(16,26,46,.96));
+    border: 1px solid var(--line); border-radius: 18px;
+    box-shadow: 0 24px 80px rgba(0,0,0,.5);
+  }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .mark {
+    width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center;
+    font-weight: 800; letter-spacing: .04em; font-size: 15px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff;
+  }
+  h1 { margin: 0; font-size: 20px; letter-spacing: .01em; }
+  .brand p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .status { margin-top: 26px; display: flex; align-items: flex-start; gap: 12px; }
+  .spinner {
+    width: 18px; height: 18px; margin-top: 3px; flex: none;
+    border-radius: 50%;
+    border: 2px solid rgba(99,102,241,.25); border-top-color: var(--accent);
+    animation: spin .9s linear infinite;
+  }
+  .spinner.ok { border-color: rgba(52,211,153,.25); border-top-color: var(--ok); animation-duration: 1.4s; }
+  .spinner.warn { border-color: rgba(251,191,36,.25); border-top-color: var(--warn); animation-duration: 1.8s; }
+  .spinner[hidden] { display: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #statusText { margin: 0; font-size: 15px; line-height: 1.55; }
+  #errorText { margin: 8px 0 0; color: var(--err); font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
+  #missingList { margin: 10px 0 0; padding-left: 18px; color: var(--warn); font-size: 12.5px; line-height: 1.7; }
+  #missingList[hidden] { display: none; }
+  .actions { margin-top: 18px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .actions[hidden] { display: none; }
+  button {
+    border: 0; border-radius: 10px; padding: 10px 16px; font-size: 13px; cursor: pointer;
+    background: var(--accent); color: #fff;
+  }
+  button.secondary { background: #1b2740; color: var(--text); border: 1px solid var(--line); }
+  button:disabled { opacity: .6; cursor: default; }
+  dl.meta { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12px; }
+  dl.meta > div { display: flex; gap: 12px; margin-top: 8px; }
+  dt { flex: none; width: 74px; color: var(--muted); }
+  dd { margin: 0; word-break: break-all; color: #c9d6ea; }
+  .hint { margin: 20px 0 0; color: var(--muted); font-size: 12px; line-height: 1.75; }
+  .hint b { color: var(--warn); }
+</style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">
+      <span class="mark">LC</span>
+      <div>
+        <h1>Layered-Compact</h1>
+        <p>本地动漫插画图层拆分 · 图片不出本机</p>
+      </div>
+    </div>
+
+    <div class="status">
+      <div class="spinner" id="spinner"></div>
+      <div>
+        <p id="statusText">正在启动本地服务…</p>
+        <p id="errorText" hidden></p>
+        <ul id="missingList" hidden></ul>
+      </div>
+    </div>
+
+    <div class="actions" id="actions" hidden>
+      <button id="retry">重试启动</button>
+      <button id="openModels" class="secondary">打开模型目录</button>
+      <button id="openGuide" class="secondary">模型放置指南</button>
+    </div>
+
+    <dl class="meta">
+      <div><dt>版本</dt><dd id="version">—</dd></div>
+      <div><dt>服务端口</dt><dd id="port">—</dd></div>
+      <div><dt>模型目录</dt><dd id="models">—</dd></div>
+      <div><dt>解释器</dt><dd id="python">—</dd></div>
+    </dl>
+
+    <p class="hint" id="hint">
+      首次启动会加载本地 Python 服务，通常数秒到十几秒。缺少模型权重时窗口仍会打开工作台，
+      页面顶部显示 <b>NOT_READY</b> 与权重放置目录，真实拆层入口保持禁用——不会用 DEMO 冒充真实结果。
+      权重（约 12.6GB）需按《模型放置指南》自行下载，不随安装包分发。
+    </p>
+  </main>
+
+  <script src="desktop-bridge.js"></script>
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const bridge = window.__LAYERED_DESKTOP__;
+
+    function render(snap) {
+      if (!snap) return;
+      if (snap.message) $("statusText").textContent = snap.message;
+      if (snap.version) $("version").textContent = "v" + snap.version;
+      if (snap.port) $("port").textContent = String(snap.port);
+      if (snap.error) {
+        $("errorText").textContent = snap.error;
+        $("errorText").hidden = false;
+        $("actions").hidden = false;
+        $("spinner").hidden = true;
+        $("spinner").classList.remove("ok", "warn");
+      } else {
+        $("errorText").hidden = true;
+      }
+      const missing = Array.isArray(snap.missing) ? snap.missing : [];
+      const list = $("missingList");
+      list.textContent = "";
+      if (missing.length && !snap.ready) {
+        for (const item of missing) {
+          const li = document.createElement("li");
+          li.textContent = item;
+          list.appendChild(li);
+        }
+        list.hidden = false;
+      } else {
+        list.hidden = true;
+      }
+      if (snap.ready) {
+        $("spinner").classList.add("ok");
+        $("spinner").classList.remove("warn");
+      } else if (missing.length || snap.error) {
+        $("spinner").classList.add("warn");
+      }
+      $("actions").hidden = false;
+    }
+
+    async function boot() {
+      if (!bridge || !bridge.isTauri) {
+        $("statusText").textContent = "请通过 Layered-Compact 桌面应用启动";
+        $("spinner").hidden = true;
+        return;
+      }
+
+      try {
+        const info = await bridge.invoke("get_app_info");
+        $("version").textContent = "v" + info.version;
+        $("models").textContent = info.models_dir;
+        $("models").title = info.models_dir;
+        $("python").textContent = info.python_exe + "（" + info.python_mode + "）";
+        $("python").title = info.python_exe;
+        if (info.python_mode === "path") {
+          $("statusText").textContent = "正在启动本地服务（PATH 解释器，仅开发态）…";
+        }
+      } catch (err) {
+        console.warn("get_app_info 失败", err);
+      }
+
+      await bridge.listen("startup-status", (event) => render(event.payload));
+      try {
+        render(await bridge.invoke("get_startup_status"));
+      } catch (err) {
+        console.warn("get_startup_status 失败", err);
+      }
+
+      $("retry").addEventListener("click", async () => {
+        $("retry").disabled = true;
+        try {
+          await bridge.invoke("retry_start");
+        } catch (err) {
+          $("errorText").textContent = "重试失败：" + err;
+          $("errorText").hidden = false;
+        } finally {
+          $("retry").disabled = false;
+        }
+      });
+
+      $("openModels").addEventListener("click", async () => {
+        try {
+          await bridge.invoke("open_models_dir");
+        } catch (err) {
+          $("errorText").textContent = "打开目录失败：" + err;
+          $("errorText").hidden = false;
+        }
+      });
+
+      $("openGuide").addEventListener("click", async () => {
+        try {
+          await bridge.invoke("open_model_guide");
+        } catch (err) {
+          $("errorText").textContent = "打开指南失败：" + err;
+          $("errorText").hidden = false;
+        }
+      });
+    }
+
+    boot();
+  </script>
+</body>
+</html>

@@ -10,15 +10,18 @@ from PIL import Image, ImageDraw
 
 _TMP_WORKSPACE = tempfile.mkdtemp(prefix="layered_test_ws_")
 os.environ["LAYERED_WORKSPACE"] = _TMP_WORKSPACE
+# Point every model path at a temporary, empty location so the suite asserts the
+# NOT_READY contract even on a machine that has real weights under models/.
+_EMPTY = os.path.join(_TMP_WORKSPACE, "no-models")
 for name in (
     "LAYERED_SEETHROUGH_HOME",
-    "LAYERED_SEETHROUGH_PYTHON",
     "LAYERED_LAYERDIFF_PATH",
     "LAYERED_MARIGOLD_PATH",
     "LAYERED_SAM_BODY_PATH",
     "LAYERED_QWEN_LAYERED_PATH",
 ):
-    os.environ.pop(name, None)
+    os.environ[name] = os.path.join(_EMPTY, name.lower())
+os.environ.pop("LAYERED_SEETHROUGH_PYTHON", None)
 
 
 def make_png_bytes(width: int = 320, height: int = 240, color=(220, 80, 60, 255)) -> bytes:

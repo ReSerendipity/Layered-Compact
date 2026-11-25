@@ -2,9 +2,9 @@
 
 本文件区分**项目代码许可**、**上游推理代码许可**和**每个模型权重许可**。项目代码是 Apache-2.0；模型权重不入库、不随安装包分发，必须由用户单独下载并遵守上游许可。
 
-- 核查/记录日期：2026-11-24（UTC+8）
-- 项目状态：`CODE_READY_MODEL_UNTESTED`
-- 本轮**没有下载任何权重**，没有执行真实 See-Through 推理。
+- 核查/记录日期：2026-11-24（UTC+8）；权重下载与真实推理：2026-11-25（UTC+8）
+- 项目状态：`MODEL_TESTED`（真实 See-Through，512 / `--group_offload`，CLI 路径）
+- 2026-11-25 已下载并逐文件校验两个 See-Through 权重仓库（LayerDiff 3D 9.462 GiB + Marigold 3.051 GiB），在本机 RTX 5070 Ti Laptop 12GB 跑通官方 `inference_psd.py`（峰值 10.4GB、340s、16 层 PSD）。证据见 `docs/VERIFICATION.md` §8 与 `reports/layered/phase-c.md`。
 
 ## 1. 一览表
 

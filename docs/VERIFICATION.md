@@ -3,7 +3,8 @@
 Date: 2026-11-24 (UTC+8)
 Host: Windows, local PC `DESKTOP-R3BNNVQ`
 Project: `C:/Users/Doro/APP/repository/Layered-Lite`
-Status: `CODE_READY_MODEL_UNTESTED`
+Status: `MODEL_TESTED` (real See-Through at 512 on this host; app runtime
+label still `CODE_READY_MODEL_UNTESTED` until the web path is re-tested)
 
 No model weight was downloaded.  The real See-Through path is **not** claimed
 as tested.  This record is intentionally limited to what can be reproduced
@@ -38,6 +39,12 @@ cd C:\Users\Doro\APP\repository\Layered-Lite
 
 Result: **18 passed, 1 warning, exit 0** (2.75 s).  The warning is Starlette's
 `httpx` deprecation notice; it does not affect behavior.
+
+Note (2026-11-25): `tests/conftest.py` now pins every model path env var to a
+temporary empty directory, so the NOT_READY contract is asserted even on a host
+that has real weights under `models/`.  Before this fix two API tests failed on
+such a host — the weights were legitimately present, so the old tests were
+environment-dependent rather than wrong.
 
 Breakdown:
 
@@ -123,7 +130,7 @@ Before writing `app/pipeline/psd_export.py`, a probe was run with psd-tools
   transparent alpha pixels.  This is an intentional correction from the
   phase-A proposal, not a silent deviation.
 
-## 6. What was NOT executed
+## 6. What was NOT executed at the 2026-11-24 baseline
 
 - **真实 See-Through 推理：未执行：未下载权重。**
 - No LayerDiff 3D, Marigold fine-tune, SAM Body Parsing, or Qwen-Image-Layered
@@ -135,6 +142,8 @@ Before writing `app/pipeline/psd_export.py`, a probe was run with psd-tools
 - No browser-driven click-through test of importing and exporting; the UI was
   loaded and visually checked, while the full flow was verified through the
   real HTTP API.
+
+Section 8 supersedes the first three bullets for the 512 CLI path only.
 
 ## 7. Reproduce
 
@@ -148,3 +157,62 @@ cd C:\Users\Doro\APP\repository\Layered-Lite
 
 Expected: 18 passed; smoke exit 0 with 10/10 checks true; UI at
 `http://127.0.0.1:8765/` shows `CODE_READY_MODEL_UNTESTED` and DEMO `READY`.
+
+## 8. Real See-Through inference (2026-11-25)
+
+Host: Windows `DESKTOP-R3BNNVQ`, RTX 5070 Ti Laptop 12GB (12227 MiB), idle
+11944 MiB before the run.  Environment: `external/see-through/.venv`, Python
+3.12.10, torch 2.11.0+cu128, diffusers 0.37.0, transformers 5.0.0,
+accelerate 1.13.0, psd-tools 1.14.2.
+
+Weights (both `HF_ENDPOINT=https://hf-mirror.com`, ranged resume download,
+recorded in `models/seethrough/download-r2.log`):
+
+| Repo | Files | Bytes | SHA256 of large binaries |
+|---|---:|---:|---|
+| `layerdifforg/seethroughv0.0.2_layerdiff3d` | 24 | 10,159,649,987 (9.462 GiB) | unet `05b5cd5e…b8f1d`, text_encoder `e4c36502…0237d`, text_encoder_2 `b361da6f…23a21`, trans_vae `925ffed4…e0b7`, vae `ce4b137a…ccc1` |
+| `24yearsold/seethroughv0.0.1_marigold` | 16 | 3,276,274,643 (3.051 GiB) | unet `baf19abc…fb29`, text_encoder `305b0187…4a132`, vae `8d0c34f5…ecb7` |
+
+Every weight file matches the Hub LFS size; all five/three binaries above were
+hashed locally and equal the Hub LFS SHA256.  No SAM or Qwen-Image-Layered
+weight was downloaded.
+
+Command (harness adds timing/VRAM probes only; the pipeline itself is upstream
+`inference_psd.py`):
+
+```powershell
+external\see-through\.venv\Scripts\python.exe scripts\run_seethrough_real.py `
+  --srcp results\real-20261125-092906\input_test_image.png `
+  --save_dir results\real-20261125-092906 `
+  --resolution 512 --resolution_depth 768 --steps 30 --seed 42 `
+  --layerdiff_dir models\seethrough\layerdiff3d `
+  --depth_dir models\seethrough\marigold
+```
+
+Effective upstream argv: `--save_to_psd --group_offload --resolution 512
+--resolution_depth 768 --inference_steps 30 --seed 42`, bf16, batch 1,
+`tag_version=v3` (body pass 13 tags + head pass 11 tags).
+
+Result: **exit 0**, 340.3 s total (LayerDiff 307.0 s, Marigold 32.0 s, PSD
+assembly 1.3 s).  Peak `torch` allocated 9868 MiB, reserved 10216 MiB;
+`nvidia-smi` sampling (0.5 s interval) peaked at 10400 MiB.
+
+Outputs in `results/real-20261125-092906/`: input copy, 16 body/head PNGs +
+16 depth PNGs, `info.json`, `reconstruction.png`, `input_test_image.psd`,
+`input_test_image_depth.psd`, `.psd.json`, `preview_composite.png`,
+`psd_verify.json`, `psd_verify_psdtools127.json`, `metrics.json`, `run.log`.
+
+PSD reopen (`scripts/verify_psd_upstream.py`) — all true under psd-tools 1.14.2
+and again under the project venv's 1.27.0:
+
+- canvas 512×512; 16 pixel layers; names equal to the 16 sidecar parts;
+- per-layer bbox equals `xyxy` in `.psd.json`; all layers visible, opacity 255;
+- every layer has a non-empty alpha channel and alpha=0 pixels;
+- depth ordering descending (`back hair` 0.945 → `eyelash` 0.176);
+- depth PSD also has 16 layers;
+- flattened PSD vs input RGBA over white: MAE 2.42/255; PSD vs upstream
+  `reconstruction.png`: MAE 1.24/255.
+
+Not covered: 1024/1280 resolution, `--tblr_split` (hair split calls LaMa, which
+was not downloaded), SAM body parsing, NF4 / block-swap paths, and the web
+workbench job path with real weights.

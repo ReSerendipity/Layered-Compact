@@ -2,9 +2,9 @@
 
 本地动漫插画**图层拆分 + PSD 导出**工作台。输入一张动漫插画，使用 See-Through（LayerDiff 3D + Marigold）拆成语义 RGBA 图层，在浏览器里编辑图层，并导出可 reopen 验证的 PNG/PSD。
 
-> 当前状态：**`CODE_READY_MODEL_UNTESTED`**
+> 当前状态：**`MODEL_TESTED`（真实 See-Through，本机 512 / `--group_offload`）**
 >
-> 源码、17+1 项自动化测试、开发模式 Web 冒烟和 PSD reopen 断言已完成；**真实 See-Through 权重未下载，真实推理未执行**。界面里的 `DEMO` 是程序化合成示例，不代表真实拆层结果。
+> 2026-11-25 已用真实 LayerDiff 3D + Marigold 微调权重跑通官方 `inference_psd.py`，导出并 reopen 验证了 16 层 PSD，峰值显存 10.4GB（RTX 5070 Ti Laptop 12GB）。范围仅限 CLI 路径、512 分辨率、单张官方示例图；Web 工作台的真实任务链路、1024/1280 分辨率与 TBLR 细分仍未回归。应用内 `/api/health` 的 `mode` 字段仍为 `CODE_READY_MODEL_UNTESTED`（权重不随仓库分发，运行时状态由预检决定）。界面里的 `DEMO` 仍是程序化合成示例，不代表真实拆层结果。
 
 ## 1. 产品边界
 
@@ -52,7 +52,7 @@ C:\Python312\python.exe -m venv .venv
 .venv\Scripts\python.exe scripts\dev_smoke.py
 ```
 
-## 4. 真实 See-Through（当前未测）
+## 4. 真实 See-Through（本机 512 已实测）
 
 真实模型不随仓库分发，也不在安装时下载。你需要：
 
@@ -64,7 +64,21 @@ C:\Python312\python.exe -m venv .venv
 
 适配层只调用官方 `inference/scripts/inference_psd*.py`，不 vendor、不修改上游代码；`--repo_id_layerdiff` / `--repo_id_depth` 传本地权重路径。
 
-**本轮明确未做**：未下载权重、未跑真实推理、未在 8/12/16GB 实机测峰值。不要把 `NOT_READY` 看成“模型已经跑通”。
+**2026-11-25 本机实测**（RTX 5070 Ti Laptop 12GB，`external/see-through/.venv`，torch 2.11.0+cu128）：
+
+```powershell
+external\see-through\.venv\Scripts\python.exe scripts\run_seethrough_real.py `
+  --srcp results\real-<ts>\input_test_image.png --save_dir results\real-<ts> `
+  --resolution 512 --resolution_depth 768 --steps 30 --seed 42 `
+  --layerdiff_dir models\seethrough\layerdiff3d --depth_dir models\seethrough\marigold
+```
+
+- 权重：`layerdifforg/seethroughv0.0.2_layerdiff3d`（24 文件，9.462 GiB）+ `24yearsold/seethroughv0.0.1_marigold`（16 文件，3.051 GiB），`HF_ENDPOINT=https://hf-mirror.com` 分段续传，全部对 HF LFS SHA256 逐个校验通过；未下载 SAM、Qwen-Image-Layered。
+- 结果：exit 0；总耗时 340.3s（LayerDiff 307.0s + Marigold 32.0s + PSD 1.3s）；`torch` 峰值分配 9868 MiB / 保留 10216 MiB，`nvidia-smi` 采样峰值 10400 MiB。
+- 产物：16 层 RGBA PSD + 16 层深度 PSD；psd-tools reopen 断言（画布 512×512、层数、名称、bbox、可见性、alpha、透明像素、深度降序）全过；PSD 合成与输入图 MAE 2.42/255。
+- **未测**：1280/1024 分辨率、TBLR 左右拆分（hair 细分走 LaMa，未下载该权重）、SAM body parsing、NF4 / block swap 路径、Web 端真实任务链路。
+
+明细与哈希见 `reports/layered/phase-c.md`。
 
 ## 5. 显存与证据等级
 
@@ -72,7 +86,7 @@ C:\Python312\python.exe -m venv .venv
 |---|---|---|---|
 | 6 GB | 不承诺 | 官方最低 8GB | 估算 |
 | 8 GB | 可跑、慢 | 官方 NF4 / block swap 约 8GB @1280 | 官方声明 |
-| 12 GB | 紧、可跑 | 官方 bf16 12–16GB；`group_offload` 峰值约 10GB、约 1.5× 慢；第三方 5090 reserved 7.31GB、总耗时 385s | 官方声明 + 第三方实测；“紧”仍待实机 |
+| 12 GB | 可跑（项目实测） | 本项目 512 / `--group_offload`：峰值 10.4GB、340s 单张；官方 bf16 12–16GB @1280；第三方 5090 reserved 7.31GB、385s | 项目实测（512）+ 官方声明 + 第三方实测 |
 | 16 GB | 相对稳、待实机 | 官方 bf16 12–16GB；第三方 @1280 约 16GB 最低 | 官方声明 + 第三方实测 |
 | 24 GB | 舒适 | 第三方 @2048 reserved 22.56GB + Marigold 2.59GB | 第三方实测 |
 
@@ -138,6 +152,15 @@ Layered-Lite/
 ```
 
 首版实测：18 个测试通过；开发模式冒烟通过（真实 uvicorn + 上传 + DEMO 任务 + 合成 PNG + PSD reopen + unload）。详见 `docs/VERIFICATION.md`。
+
+真实推理实测（2026-11-25，512 / `--group_offload`）：
+
+```powershell
+external\see-through\.venv\Scripts\python.exe scripts\run_seethrough_real.py --srcp results\real-<ts>\input_test_image.png --save_dir results\real-<ts> --resolution 512 --resolution_depth 768 --steps 30 --seed 42 --layerdiff_dir models\seethrough\layerdiff3d --depth_dir models\seethrough\marigold
+external\see-through\.venv\Scripts\python.exe scripts\verify_psd_upstream.py --psd results\real-<ts>\input_test_image.psd
+```
+
+结果：exit 0；峰值显存 10400 MiB（采样）/ 9868 MiB（`torch` 分配）；PSD 16 层、画布 512×512、9 项 reopen 断言全过。`scripts/run_seethrough_real.py` 只做计时/显存埋点，推理逻辑仍由上游脚本执行。
 
 PSD 验证使用 `psd-tools` 1.27.0 的 `PSDImage.new(mode="RGBA")`，因为 `mode="RGB"` 会在 reopen 时丢失图层 alpha；这是阶段 A 探针发现并已修正的实现细节。PSD 断言只代表 psd-tools 可 reopen，不代表 Adobe Photoshop 像素级一致。
 

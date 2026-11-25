@@ -24,3 +24,6 @@ external/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Real-run outputs (weights are user-supplied, results are large binaries)
+results/

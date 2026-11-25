@@ -39,6 +39,46 @@ models:
         env: "LAYERED_SAM_BODY_PATH"
         default_dir: "models/seethrough/sam_body"
         required_marker: null
+      nf4_layerdiff:
+        repo: "24yearsold/seethroughv0.0.2_layerdiff3d_nf4"
+        url: "https://huggingface.co/24yearsold/seethroughv0.0.2_layerdiff3d_nf4"
+        license: "Open RAIL++-M (NF4 预量化版；继承 LayerDiff 3D 同上)"
+        optional: true
+        env: "LAYERED_NF4_LAYERDIFF_PATH"
+        default_dir: "models/seethrough/layerdiff3d_nf4"
+        required_marker: "model_index.json"
+      nf4_marigold:
+        repo: "24yearsold/seethroughv0.0.1_marigold_nf4"
+        url: "https://huggingface.co/24yearsold/seethroughv0.0.1_marigold_nf4"
+        license: "Open RAIL++-M (NF4 预量化版；继承 Marigold 同上)"
+        optional: true
+        env: "LAYERED_NF4_MARIGOLD_PATH"
+        default_dir: "models/seethrough/marigold_nf4"
+        required_marker: "model_index.json"
+    optional_capabilities:
+      tblr_split:
+        label: "左右细分（TBLR：手/耳/眼/发）"
+        flag: "--tblr_split"
+        lama:
+          repo: "dreMaz/AnimeMangaInpainting"
+          file: "lama_large_512px.ckpt"
+          url: "https://huggingface.co/dreMaz/AnimeMangaInpainting/resolve/main/lama_large_512px.ckpt"
+          env: "LAYERED_LAMA_CKPT"
+        hint: "TBLR 的头发/手/耳/眼左右拆分在官方 further_extr 中调用 LaMa 修补；首次运行会尝试 torch.hub 在线下载该 checkpoint。"
+      sam_body:
+        label: "SAM 身体部位解析"
+        weight_key: "sam_body"
+        packages: ["detectron2", "mmcv", "mmdet"]
+        entry_script: "inference/scripts/parse_live2d.py"
+      nf4:
+        label: "NF4 8GB 路径"
+        weight_keys: ["nf4_layerdiff", "nf4_marigold"]
+        packages: ["bitsandbytes"]
+        script_key: "nf4"
+      blockswap:
+        label: "block swap 8GB 路径"
+        weight_keys: ["layerdiff", "marigold"]
+        script_key: "blockswap"
     engine:
       repo_dir_env: "LAYERED_SEETHROUGH_HOME"
       python_env: "LAYERED_SEETHROUGH_PYTHON"

@@ -147,10 +147,18 @@
     const models = data.models || [];
     container.innerHTML = models.map((model) => {
       const chips = `<span class="chip ${chipClass(model.state)}">${esc(model.state)}</span>`;
-      const weights = (model.weights || []).map((weight) => `
+      const weights = (model.weights || []).map((weight) => {
+        const size = weight.size_gb === null || weight.size_gb === undefined ? "—" : `${weight.size_gb}GB`;
+        return `
         <div class="weight-line">
-          <span title="${esc(weight.url)}">${esc(weight.key)} · ${esc(weight.size_gb)}GB${weight.optional ? " · 可选" : ""}</span>
+          <span title="${esc(weight.url)}">${esc(weight.key)} · ${esc(size)}${weight.optional ? " · 可选" : ""}</span>
           <span class="${weight.present ? "ok" : "missing"}">${weight.present ? "已就位" : "缺失"}</span>
+        </div>`;
+      }).join("");
+      const optional = (model.optional_capabilities || []).map((cap) => `
+        <div class="weight-line" title="${esc(cap.reason)}">
+          <span>可选：${esc(cap.label)}</span>
+          <span class="${cap.available ? "ok" : "missing"}">${cap.available ? "就绪（未真实回归）" : "缺失"}</span>
         </div>`).join("");
       const loadable = model.role !== "comparison_only" && model.state !== "READY";
       return `
@@ -163,7 +171,7 @@
             ${chips}
           </div>
           <p class="model-reason">${esc(model.state_reason || "")}</p>
-          <div class="model-weights">${weights}</div>
+          <div class="model-weights">${weights}${optional}</div>
           <div class="model-actions">
             ${loadable ? `<button class="btn btn-small btn-secondary" data-load="${esc(model.id)}" type="button">预检并加载</button>` : ""}
             ${model.code_url ? `<a class="hint" href="${esc(model.code_url)}" target="_blank" rel="noopener">官方代码 ↗</a>` : ""}

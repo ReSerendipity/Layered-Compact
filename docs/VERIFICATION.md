@@ -55,6 +55,9 @@ Breakdown:
 | `tests/test_api.py` | 6 | health/model `NOT_READY`, upload type/size/format validation, seethrough rejected without weights, full DEMO flow + PNG/PSD export, forced PSD verification failure branch, job input validation |
 | **Total** | **18** | |
 
+R5-A (2026-11-25) added `tests/test_resolution_and_capabilities.py` (42 cases);
+the suite now collects **63** cases — see §10.
+
 Key assertions include:
 
 - PSD canvas `(W,H)`, pixel layer count, exact layer names, per-layer bbox,
@@ -254,3 +257,113 @@ variable local to `_read_psd`.  Engine stdout now persists to
 
 Not covered here: 1024/1280, `--tblr_split`, NF4 / block swap, SAM body
 parsing, multi-image batches, and Photoshop-side comparison.
+
+## 10. Phase R5-A (2026-11-25): resolution plumbing and optional capability honesty
+
+Scope guard: no weight was downloaded, no real layer decomposition ran, no
+browser real-stage job was started.  Everything below is code, unit tests and
+the prepare stage.
+
+### 10.1 Code changes
+
+- ``app/capabilities.py`` (new): filesystem-only probes for TBLR (LaMa
+  checkpoint), SAM body parsing (weight + ``parse_live2d.py`` + runtime
+  packages), NF4 (pre-quantized repos + ``bitsandbytes``) and block swap
+  (upstream script + bf16 weights).  Probes never touch the core READY gate.
+- ``app/models_registry.py``: ``/api/models`` now carries
+  ``optional_capabilities`` per model; READY reasons append
+  "可选能力缺失 N 项" without polluting core ``missing``.
+- ``app/adapters/seethrough.py``: per-mode argv whitelist (``MODE_COMMANDS``)
+  and a capability guard before any subprocess starts.  This fixes latent
+  argparse mismatches: the quantized/blockswap scripts use
+  ``--num_inference_steps`` (not ``--inference_steps``) and the blockswap
+  script has no ``--repo_id_depth``.
+- ``app/api.py`` + ``app/errors.py``: ``POST /api/jobs`` returns 409
+  ``OPTIONAL_CAPABILITY_UNAVAILABLE`` when a requested optional path is
+  blocked, instead of letting a multi-minute run fail at PSD assembly.
+- ``scripts/browser_real.py``: ``--resolution`` (512/768/1024/1280, default
+  512); non-512 real stage re-checks VRAM via ``nvidia-smi`` and exits 2 when
+  the tier is missing.  Prepare stage records the requested/selected/sent
+  resolution.
+- ``scripts/dev_smoke.py``: model isolation now also pins NF4/SAM paths.
+
+### 10.2 Unit tests
+
+Command: ``.venv\Scripts\python.exe -m pytest -q``
+
+Result: **63 collected, 63 passed**, exit 0 (the only warning is Starlette's
+pre-existing httpx deprecation notice).  New file
+``tests/test_resolution_and_capabilities.py`` (42 cases) asserts:
+
+- ``JobParams`` accepts 512/768/1024/1280 and rejects 640/900/2048/4096;
+- every resolution reaches the adapter argv unchanged for all four modes, with
+  ``--resolution_depth``/``--seed`` also intact; the HTML select exposes all
+  four options;
+- ``--tblr_split`` follows the switch for all modes;
+- ``group_offload`` flag only for bf16-explicit and group_offload mode;
+- NF4 argv uses ``--quant_mode nf4`` + ``--num_inference_steps`` and NF4 weight
+  dirs, never ``--inference_steps``/``--group_offload``;
+- block swap argv has no ``--repo_id_depth``/``--inference_steps``;
+- synthetic engine trees (temporary dirs, stub scripts, stub ``model_index.json``)
+  show TBLR/NF4 blocked without LaMa/bitsandbytes/pre-quantized weights, and
+  available when those stubs exist — while core READY never changes;
+- optional items never appear in core ``missing``;
+- API returns 409 ``OPTIONAL_CAPABILITY_UNAVAILABLE`` for blocked NF4/TBLR
+  (fake registry, so no job is ever queued).
+
+### 10.3 Development smoke
+
+``.venv\Scripts\python.exe scripts\dev_smoke.py`` → exit 0, ``ok: true``,
+**10/10 checks true** (health, index, seethrough NOT_READY, upload, DEMO job,
+DEMO-labelled layers, composite PNG, PNG export, PSD reopen, unload).
+Raw JSON: agent workspace ``dev_smoke_r5.json`` (diagnostic, not committed).
+
+### 10.4 Browser prepare-only
+
+Service: isolated empty model dirs, `uvicorn` on ``127.0.0.1:8875``, See-Through
+``NOT_READY``.  Browser: system Edge via Playwright (channel ``msedge``,
+headless 1440×1000).  Run: `results/browser-prep-r5-20261125-214107`.
+
+``acceptance.json``: ``ok=true``, ``error=""``.  Key checks: status_not_ready,
+model_list_loaded, notready_visible, source_upload_preview,
+runreal_disabled_in_not_ready, no_job_created, resolution_512_available,
+resolution_option_present (512), default_resolution_preserved (1280),
+screenshots_valid, no_third_party_requests — all true.
+``resolution_value_sent`` is false as expected: the prepare stage never submits
+a job.
+
+### 10.5 VRAM gate probe (this host)
+
+`nvidia-smi`: total 12227 MiB / free 11944 MiB (11.94 / 11.66 GiB).
+
+| Tier | Threshold (GiB) | Gate |
+|---|---:|---|
+| 512 | 10.5 | pass |
+| 768 | 11.5 | pass |
+| 1024 | 14.0 | fail |
+| 1280 | 16.0 | fail |
+
+`--resolution 2048` is rejected by argparse with exit 2.  On this 12GB host a
+real 1024/1280 browser run would exit 2 before submitting a job; no such run was
+attempted in R5-A.
+
+### 10.6 Optional capability state on this host
+
+`/api/models` → See-Through ``READY`` (bf16 weights + repo present);
+``state_reason`` ends with "可选能力缺失 3 项（tblr_split, sam_body, nf4），不影响核心 READY".
+
+| Capability | State | Reason (short) |
+|---|---|---|
+| tblr_split | BLOCKED | LaMa ``lama_large_512px.ckpt`` not in torch.hub cache |
+| sam_body | BLOCKED | SAM weight dir absent; detectron2/mmcv/mmdet not installed |
+| nf4 | BLOCKED | NF4 pre-quantized repos absent; bitsandbytes absent in official env |
+| blockswap | AVAILABLE | upstream script + bf16 weights present; **not regressed** |
+
+### 10.7 Still not executed
+
+- Real 1024/1280/768 inference; only argv plumbing and schema are verified.
+- TBLR hair/hand/ear/eye split (LaMa missing).
+- SAM body parsing (weight + runtime missing).
+- NF4 quantized path (pre-quantized weights + bitsandbytes missing).
+- block swap real 8GB run (command and script presence only).
+- No weight download and no Adobe Photoshop comparison in this phase.

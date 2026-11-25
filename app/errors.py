@@ -50,6 +50,13 @@ class ModelNotReady(AppError):
     status_code = 409
 
 
+class CapabilityUnavailable(AppError):
+    """Optional path (TBLR / SAM / NF4 / block swap) requested without its deps."""
+
+    code = "OPTIONAL_CAPABILITY_UNAVAILABLE"
+    status_code = 409
+
+
 class ModelLoadFailed(AppError):
     code = "MODEL_LOAD_FAILED"
     status_code = 503

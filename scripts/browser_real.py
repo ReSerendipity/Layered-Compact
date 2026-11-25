@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -18,6 +19,15 @@ from urllib.parse import urlparse
 PROJECT = "Layered-Compact"
 DEFAULT_PORT = 8875
 VIEWPORT = {"width": 1440, "height": 1000}
+SUPPORTED_RESOLUTIONS = (512, 768, 1024, 1280)
+
+# 非 512 档位没有本项目实测数据；门槛写死并标注依据，缺档位直接退出 2。
+VRAM_REQUIREMENTS_GB = {
+    512: {"gb": 10.5, "basis": "本项目实测峰值 10.4GiB（512 / group_offload）"},
+    768: {"gb": 11.5, "basis": "未实测；512 实测峰值 + 约 10% 余量（估算）"},
+    1024: {"gb": 14.0, "basis": "未实测；按官方 @1280 12–16GiB 的下界（估算）"},
+    1280: {"gb": 16.0, "basis": "官方声明 bf16 @1280 12–16GiB 的上界"},
+}
 
 
 def now_iso() -> str:
@@ -41,11 +51,76 @@ def parse_args(argv=None):
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--timeout", type=float, default=1800.0, help="秒；默认 1800")
     parser.add_argument(
+        "--resolution",
+        type=int,
+        default=512,
+        choices=list(SUPPORTED_RESOLUTIONS),
+        help="真实阶段的分辨率；默认 512（已实测档），非 512 需通过显存门槛",
+    )
+    parser.add_argument(
         "--prepare-only",
         action="store_true",
         help="只验证页面状态、文件输入与按钮禁用语义，禁止触发真实任务",
     )
     return parser.parse_args(argv)
+
+
+def gpu_memory() -> dict | None:
+    """Read the first GPU's total/free VRAM through nvidia-smi (MiB -> GiB)."""
+    try:
+        output = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=memory.total,memory.free", "--format=csv,noheader,nounits"],
+            text=True,
+            timeout=30,
+        )
+    except FileNotFoundError:
+        return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    if not lines:
+        return None
+    parts = [part.strip() for part in lines[0].split(",")]
+    if len(parts) < 2:
+        return None
+    try:
+        total_mib, free_mib = int(float(parts[0])), int(float(parts[1]))
+    except ValueError:
+        return None
+    return {
+        "total_mib": total_mib,
+        "free_mib": free_mib,
+        "total_gb": round(total_mib / 1024.0, 2),
+        "free_gb": round(free_mib / 1024.0, 2),
+    }
+
+
+def check_vram_gate(resolution: int, memory: dict | None) -> dict:
+    requirement = VRAM_REQUIREMENTS_GB[resolution]
+    required_gb = float(requirement["gb"])
+    if memory is None:
+        return {
+            "ok": False,
+            "resolution": resolution,
+            "required_gb": required_gb,
+            "basis": requirement["basis"],
+            "reason": "nvidia-smi 不可用，无法确认显存档位",
+        }
+    ok = memory["total_gb"] >= required_gb and memory["free_gb"] >= required_gb
+    reason = ""
+    if not ok:
+        reason = (
+            f"{resolution} 档位要求 ≥{required_gb}GiB（{requirement['basis']}），"
+            f"当前 total={memory['total_gb']}GiB free={memory['free_gb']}GiB"
+        )
+    return {
+        "ok": ok,
+        "resolution": resolution,
+        "required_gb": required_gb,
+        "basis": requirement["basis"],
+        "memory": memory,
+        "reason": reason,
+    }
 
 
 def write_json(path: Path, payload) -> None:
@@ -108,9 +183,10 @@ def main(argv=None) -> int:
         "model_list_loaded": False,
         "notready_visible": False,
         "source_upload_preview": False,
-        "resolution_512_option": False,
+        "resolution_512_available": False,
         "default_resolution_preserved": False,
-        "resolution_512_sent": False,
+        "resolution_option_present": False,
+        "resolution_value_sent": False,
         "runreal_disabled_in_not_ready": False,
         "no_job_created": False,
         "no_third_party_requests": False,
@@ -129,7 +205,7 @@ def main(argv=None) -> int:
     screenshots: list[dict] = []
     artifacts: dict = {}
     status_payload: dict = {}
-    resolution_trace: dict = {}
+    resolution_trace: dict = {"expected": args.resolution, "options": [], "default": None, "sent": None, "vram_gate": None}
     error_msg = ""
 
     with sync_playwright() as pw:
@@ -192,6 +268,18 @@ def main(argv=None) -> int:
             browser.close()
             return 2
 
+        if not args.prepare_only:
+            gate = check_vram_gate(args.resolution, gpu_memory())
+            resolution_trace["vram_gate"] = gate
+            if not gate["ok"]:
+                if args.resolution == 512:
+                    print(f"[warn] 512 显存门槛未满足：{gate['reason']}；继续按既有实测行为", file=sys.stderr)
+                else:
+                    print(f"[blocked] {args.resolution} 档位显存不足：{gate['reason']}", file=sys.stderr)
+                    ctx.close()
+                    browser.close()
+                    return 2
+
         page.goto(base + "/", wait_until="domcontentloaded", timeout=60_000)
         page.wait_for_function(
             "document.querySelectorAll('#modelList .model-card').length >= 1",
@@ -213,12 +301,15 @@ def main(argv=None) -> int:
         resolution_options = page.locator("#resolution option").evaluate_all(
             "(els) => els.map((el) => el.value)"
         )
-        resolution_trace = {
-            "options": resolution_options,
-            "default": page.input_value("#resolution"),
-            "sent": None,
-        }
-        checks["resolution_512_option"] = resolution_options[:1] == ["512"]
+        resolution_trace.update(
+            {
+                "options": resolution_options,
+                "default": page.input_value("#resolution"),
+                "sent": None,
+            }
+        )
+        checks["resolution_512_available"] = "512" in resolution_options
+        checks["resolution_option_present"] = str(args.resolution) in resolution_options
         checks["default_resolution_preserved"] = resolution_trace["default"] == "1280"
 
         no_overflow = layout["scrollWidth"] <= layout["innerWidth"] + 1
@@ -247,15 +338,14 @@ def main(argv=None) -> int:
             )
             checks["no_job_created"] = not posts and not job_panel_visible
         else:
-            if not checks["resolution_512_option"]:
-                print(f"[blocked] #resolution 缺少 512 档位：{resolution_options}；真实阶段拒绝回退 768",
-                      file=sys.stderr)
+            if not checks["resolution_option_present"]:
+                print(f"[blocked] #resolution 缺少 {args.resolution} 档位：{resolution_options}", file=sys.stderr)
                 ctx.close()
                 browser.close()
                 return 2
-            page.select_option("#resolution", "512")
-            if page.input_value("#resolution") != "512":
-                print("[blocked] #resolution 未能选中 512；真实阶段拒绝继续", file=sys.stderr)
+            page.select_option("#resolution", str(args.resolution))
+            if page.input_value("#resolution") != str(args.resolution):
+                print(f"[blocked] #resolution 未能选中 {args.resolution}；真实阶段拒绝继续", file=sys.stderr)
                 ctx.close()
                 browser.close()
                 return 2
@@ -273,9 +363,9 @@ def main(argv=None) -> int:
                 page.wait_for_timeout(200)
             sent = (job_requests[-1].get("params") or {}).get("resolution") if job_requests else None
             resolution_trace["sent"] = sent
-            checks["resolution_512_sent"] = sent == 512
-            if not checks["resolution_512_sent"]:
-                error_msg = f"任务请求未携带 512（实际 {sent!r}），拒绝以 768 冒充验收"
+            checks["resolution_value_sent"] = sent == args.resolution
+            if not checks["resolution_value_sent"]:
+                error_msg = f"任务请求未携带 {args.resolution}（实际 {sent!r}），拒绝以其他档位冒充验收"
             shot("02-progress.png")
             page.wait_for_function(
                 "document.getElementById('jobStatus').textContent === '已完成'",
@@ -325,10 +415,10 @@ def main(argv=None) -> int:
     if args.prepare_only:
         required = ["status_not_ready", "model_list_loaded", "notready_visible",
                     "source_upload_preview", "runreal_disabled_in_not_ready", "no_job_created",
-                    "resolution_512_option", "default_resolution_preserved"]
+                    "resolution_512_available", "default_resolution_preserved"]
     else:
         required = ["status_ready", "no_demo", "source_upload_preview", "real_job_started",
-                    "resolution_512_option", "resolution_512_sent",
+                    "resolution_option_present", "resolution_value_sent",
                     "terminal_success", "result_visible", "download_nonempty", "artifact_valid"]
     ok = (error_msg == "" and all(checks[k] for k in required)
           and checks["screenshots_valid"] and checks["no_third_party_requests"])
@@ -345,6 +435,7 @@ def main(argv=None) -> int:
                   "sha256": sha256_file(input_path)},
         "checks": checks,
         "resolution": resolution_trace,
+        "vram_gate": resolution_trace.get("vram_gate"),
         "artifacts": artifacts,
         "screenshots": screenshots,
         "service_log": "见 console.log 与服务端日志",
@@ -360,6 +451,7 @@ def main(argv=None) -> int:
         "status_payload": status_payload,
         "layout": layout,
         "resolution": resolution_trace,
+        "vram_gate": resolution_trace.get("vram_gate"),
         "requests": len(network),
         "third_party_requests": len(third_party),
         "exit_code": 0 if ok else 1,

@@ -4,7 +4,7 @@
 
 > 当前状态：**`MODEL_TESTED`（真实 See-Through，本机 512 / `--group_offload`）**
 >
-> 2026-11-25 已用真实 LayerDiff 3D + Marigold 微调权重跑通官方 `inference_psd.py`，导出并 reopen 验证了 16 层 PSD，峰值显存 10.4GB（RTX 5070 Ti Laptop 12GB）。范围仅限 512 分辨率、单张官方示例图；CLI 与 Web 工作台真实任务链路均在该档闭环，1024/1280 分辨率与 TBLR 细分仍未回归。应用内 `/api/health` 的 `mode` 字段仍为 `CODE_READY_MODEL_UNTESTED`（权重不随仓库分发，运行时状态由预检决定）。界面里的 `DEMO` 仍是程序化合成示例，不代表真实拆层结果。
+> 2026-11-25 已用真实 LayerDiff 3D + Marigold 微调权重跑通官方 `inference_psd.py`，导出并 reopen 验证了 16 层 PSD，峰值显存 10.4GB（RTX 5070 Ti Laptop 12GB）。范围仅限 512 分辨率、单张官方示例图；CLI 与 Web 工作台真实任务链路均在该档闭环，1024/1280 分辨率与 TBLR 细分仍未回归。应用内 `/api/health` 的 `mode` 字段仍为 `CODE_READY_MODEL_UNTESTED`（权重不随仓库分发，运行时状态由预检决定）。界面里的 `DEMO` 仍是程序化合成示例，不代表真实拆层结果。可选能力（TBLR / SAM / NF4 / block swap）的预检状态见 §4.1，均未做真实回归。
 
 ## 1. 产品边界
 
@@ -19,6 +19,7 @@
 - 本地 Web 工作台，默认只监听 `127.0.0.1`。
 - 导入 PNG/JPEG；显示原图、可选参考图、当前模型状态。
 - See-Through 按需预检；无官方仓库或权重时明确 `NOT_READY`，加载/推理请求返回 `MODEL_NOT_READY`，不静默假成功。
+- `/api/models` 为 TBLR、SAM、NF4、block swap 四类可选能力单独给出 `state`/`reason`/`missing`；可选缺失不会把核心 See-Through 误报为未就绪，也不会被当作可用。请求了未就绪的可选能力（TBLR 或缺 LaMa、NF4 缺 bitsandbytes/预量化权重等）时，`POST /api/jobs` 直接返回 409 `OPTIONAL_CAPABILITY_UNAVAILABLE`，不进入必然失败的长时间推理。
 - 图层列表：显示/隐藏、重命名、上下排序、按深度重排、透明棋盘格预览、单层 PNG 下载。
 - 合成 PNG；PSD 导出后自动 reopen，做画布、层数、名称、bbox、可见性、alpha、透明像素、合成采样共 10 项断言。
 - 参数面板（分辨率、步数、seed、低显存档、深度分辨率、TBLR 拆分、超时）、任务进度、取消、超时、显存/进程释放接口。
@@ -78,7 +79,19 @@ external\see-through\.venv\Scripts\python.exe scripts\run_seethrough_real.py `
 - 产物：16 层 RGBA PSD + 16 层深度 PSD；psd-tools reopen 断言（画布 512×512、层数、名称、bbox、可见性、alpha、透明像素、深度降序）全过；PSD 合成与输入图 MAE 2.42/255。
 - **未测**：1280/1024 分辨率、TBLR 左右拆分（hair 细分走 LaMa，未下载该权重）、SAM body parsing、NF4 / block swap 路径。
 
-明细与哈希见 `reports/layered/phase-c.md`。
+明细与哈希见 `reports/layered/phase-c.md`。可选能力的当前预检结论见 §4.1。
+
+### 4.1 可选能力矩阵（本机 2026-11-25 预检）
+
+| 能力 | 请求方式 | 当前状态 | 缺什么 | 真实回归 |
+|---|---|---|---|---|
+| BF16 / group offload | `low_vram_mode` = `bf16` / `group_offload` | 可用（核心 READY） | — | 512 + group_offload 已闭环 |
+| 左右细分 TBLR | `tblr_split=true` | 不可用 | LaMa `lama_large_512px.ckpt` 未缓存（`dreMaz/AnimeMangaInpainting`）；上游 `further_extr` 首次会尝试 torch.hub 在线下载 | 否 |
+| SAM body parsing | 无 API 开关（仅预检展示） | 不可用 | `models/seethrough/sam_body` 权重缺失；`detectron2`/`mmcv`/`mmdet` 与 `parse_live2d.py` 入口未装 | 否 |
+| NF4 8GB | `low_vram_mode=nf4` | 不可用 | 需预量化权重 `24yearsold/seethroughv0.0.2_layerdiff3d_nf4` + `..._marigold_nf4`；官方环境需 `bitsandbytes` | 否 |
+| block swap 8GB | `low_vram_mode=blockswap` | 脚本与 bf16 权重就位 | —（脚本内部把 Marigold 仓库硬编码，离线时依赖 HF 缓存） | 否 |
+
+`/api/models` 的 `optional_capabilities` 数组逐项给出上述状态；`state_reason` 只在核心 READY 时追加“可选能力缺失 N 项”，核心 `missing` 不含任何可选项。
 
 ## 5. 显存与证据等级
 
@@ -102,6 +115,7 @@ Layered-Compact/
     config.py              # 路径、上限、模型清单加载
     errors.py              # 稳定错误码
     models_registry.py     # 预检状态机 NOT_READY/READY
+    capabilities.py        # TBLR/SAM/NF4/block swap 可选能力探测（不参与核心门禁）
     adapters/
       seethrough.py        # 子进程调用官方脚本，解析 PSD
       marigold.py          # 只读深度 PSD
@@ -117,7 +131,7 @@ Layered-Compact/
   docs/ARCHITECTURE.md     # 模块与 API
   docs/VERIFICATION.md     # 测试与冒烟记录
   scripts/dev_smoke.py     # 开发模式冒烟
-  tests/                   # pytest：18 个测试
+  tests/                   # pytest：63 个测试
   workspace/               # 运行时上传/任务/产物（git 忽略）
   models/                  # 用户自行下载权重（git 忽略，不存在）
   external/                # 用户自行克隆官方仓库（git 忽略）
@@ -142,7 +156,7 @@ Layered-Compact/
 | `POST .../export` | `{"format":"png"}` 或 `{"format":"psd"}` |
 | `GET /api/artifacts/{id}` | 下载产物 |
 
-错误码：`MODEL_NOT_READY`、`INVALID_IMAGE`、`UNSUPPORTED_IMAGE`、`UPLOAD_TOO_LARGE`、`VALIDATION_ERROR`、`LAYER_NAME_CONFLICT`、`JOB_NOT_EDITABLE`、`PSD_VERIFY_FAILED`、`ENGINE_RUN_FAILED` 等。
+错误码：`MODEL_NOT_READY`、`OPTIONAL_CAPABILITY_UNAVAILABLE`、`INVALID_IMAGE`、`UNSUPPORTED_IMAGE`、`UPLOAD_TOO_LARGE`、`VALIDATION_ERROR`、`LAYER_NAME_CONFLICT`、`JOB_NOT_EDITABLE`、`PSD_VERIFY_FAILED`、`ENGINE_RUN_FAILED` 等。
 
 ## 8. 测试与验证
 
@@ -151,7 +165,16 @@ Layered-Compact/
 .venv\Scripts\python.exe scripts\dev_smoke.py
 ```
 
-首版实测：21 个测试通过；开发模式冒烟通过（真实 uvicorn + 上传 + DEMO 任务 + 合成 PNG + PSD reopen + unload）。详见 `docs/VERIFICATION.md`。
+首版实测：63 个测试通过；开发模式冒烟 10/10 通过（真实 uvicorn + 上传 + DEMO 任务 + 合成 PNG + PSD reopen + unload）。新增测试覆盖 512/768/1024/1280 参数 schema 与 argv 贯通、TBLR 开关、四种低显存模式的官方参数白名单、可选能力缺失原因与核心门禁隔离；这些测试全部无权重、无子进程。详见 `docs/VERIFICATION.md`。
+
+浏览器验收脚本（`--prepare-only` 只验证 NOT_READY 语义；真实阶段按 `--resolution` 选择档位）：
+
+```powershell
+# 准备阶段（要求开发/无权重 NOT_READY 环境）
+C:\Users\Doro\APP\repository\VOSR2-Flash\.venv\Scripts\python.exe scripts\browser_real.py --base-url http://127.0.0.1:8875 --prepare-only
+# 真实阶段；非 512 档位会先查显存门槛，缺档位直接 exit 2
+... scripts\browser_real.py --base-url http://127.0.0.1:8875 --resolution 1024 --timeout 1800
+```
 
 真实推理实测（2026-11-25，512 / `--group_offload`）：
 
@@ -177,7 +200,8 @@ PSD 验证使用 `psd-tools` 1.27.0 的 `PSDImage.new(mode="RGBA")`，因为 `mo
 
 ## 10. 已知限制
 
-- 真实 See-Through 只在本机 512 / `--group_offload` 验证；1280/1024、TBLR、NF4、block swap 未测；没有权重时只能跑 DEMO。
+- 真实 See-Through 只在本机 512 / `--group_offload` 验证；1024/1280 未真实回归。非 512 的浏览器验收脚本会按档位检查显存（512→10.5GiB、768→11.5、1024→14、1280→16，后三档为估算/官方上界），不足直接退出 2，不冒充实测通过。
+- TBLR 缺 LaMa checkpoint、SAM 缺权重与运行时、NF4 缺预量化权重与 bitsandbytes：这些是可选项，`/api/models` 会如实标注，请求时返回 409，不影响核心 `READY`/`NOT_READY` 判定。
 - 6GB 无官方支持路径，不承诺。
 - 12GB/16GB 是上游证据 + 待实机验证，不是本项目实测。
 - 参考图仅视觉对照，不参与条件生成。

@@ -23,7 +23,8 @@ import numpy as np
 from PIL import Image
 from psd_tools import PSDImage
 
-from app.errors import EngineRunFailed, ModelNotReady, ValidationError
+from app.capabilities import capability_map
+from app.errors import CapabilityUnavailable, EngineRunFailed, ModelNotReady, ValidationError
 from app.models_registry import ModelRegistry
 from app.pipeline.jobs import JobCancelled, JobTimeout, ProgressReporter
 from app.pipeline.layers import Layer, create_layer_from_image
@@ -33,6 +34,41 @@ STAGE_KEYWORDS = (
     ("running marigold", (65, "marigold", "Marigold 深度估计中")),
     ("psd saved", (92, "psd", "PSD 已写出，正在读取图层")),
 )
+
+# Per-mode upstream script contract.  The three official scripts do not share
+# an argv: the quantized and blockswap scripts use --num_inference_steps and the
+# blockswap script hardcodes the depth repo (no --repo_id_depth).  Passing the
+# bf16 argv to them fails in argparse, so each mode declares its own whitelist.
+MODE_COMMANDS = {
+    "bf16": {
+        "script": "bf16",
+        "steps_flag": "--inference_steps",
+        "repos": ("layerdiff", "marigold"),
+        "group_offload_flag": True,
+        "extra": (),
+    },
+    "group_offload": {
+        "script": "group_offload",
+        "steps_flag": "--inference_steps",
+        "repos": ("layerdiff", "marigold"),
+        "group_offload_flag": True,
+        "extra": (),
+    },
+    "nf4": {
+        "script": "nf4",
+        "steps_flag": "--num_inference_steps",
+        "repos": ("nf4_layerdiff", "nf4_marigold"),
+        "group_offload_flag": False,
+        "extra": ("--quant_mode", "nf4"),
+    },
+    "blockswap": {
+        "script": "blockswap",
+        "steps_flag": "--num_inference_steps",
+        "repos": ("layerdiff",),
+        "group_offload_flag": False,
+        "extra": (),
+    },
+}
 
 
 class SeeThroughAdapter:
@@ -62,7 +98,7 @@ class SeeThroughAdapter:
         repo = Path(preflight["repo_dir"])
         scripts = self.registry.seethrough_scripts()
         mode = params.get("low_vram_mode", "bf16")
-        if mode not in scripts:
+        if mode not in scripts or mode not in MODE_COMMANDS:
             raise ValidationError(f"未知显存模式: {mode}")
         script = repo / scripts[mode]
         if not script.is_file():
@@ -70,36 +106,20 @@ class SeeThroughAdapter:
                 f"缺少官方脚本: {script}",
                 details={"missing": [{"item": "script", "path": str(script)}]},
             )
-        layerdiff = Path(preflight["weights"]["layerdiff"]["path"])
-        marigold = Path(preflight["weights"]["marigold"]["path"])
+        self._guard_optional_capabilities(mode, params)
+        weight_paths = self._weight_paths(mode)
         out_dir.mkdir(parents=True, exist_ok=True)
         layer_dir.mkdir(parents=True, exist_ok=True)
 
-        command = [
-            self.registry.python_executable(),
-            str(script),
-            "--srcp",
-            str(input_path),
-            "--save_to_psd",
-            "--save_dir",
-            str(out_dir),
-            "--resolution",
-            str(int(params.get("resolution", 1280))),
-            "--inference_steps",
-            str(int(params.get("steps", 30))),
-            "--seed",
-            str(int(params.get("seed", 42))),
-            "--resolution_depth",
-            str(int(params.get("depth_resolution", 768))),
-            "--repo_id_layerdiff",
-            str(layerdiff),
-            "--repo_id_depth",
-            str(marigold),
-        ]
-        if params.get("tblr_split", True):
-            command.append("--tblr_split")
-        if mode == "group_offload" or (mode == "bf16" and params.get("group_offload")):
-            command.append("--group_offload")
+        command = self.build_command(
+            python_executable=self.registry.python_executable(),
+            script=script,
+            mode=mode,
+            input_path=input_path,
+            out_dir=out_dir,
+            params=params,
+            weight_paths=weight_paths,
+        )
 
         reporter.update(20, "engine_start", f"启动官方脚本: {script.name} ({mode})")
         env = self._engine_env(repo)
@@ -198,6 +218,68 @@ class SeeThroughAdapter:
     def unload(self) -> dict:
         # The official pipeline runs in a child process; nothing stays resident here.
         return {"released": True, "mode": "subprocess", "state": "READY"}
+
+    # ---------------------------------------------------------------- command
+    @staticmethod
+    def build_command(
+        *,
+        python_executable: str,
+        script: Path,
+        mode: str,
+        input_path: Path,
+        out_dir: Path,
+        params: dict,
+        weight_paths: dict[str, Path],
+    ) -> list[str]:
+        """Build the official argv for one mode, with no flag the script lacks."""
+        spec = MODE_COMMANDS[mode]
+        command = [
+            python_executable,
+            str(script),
+            "--srcp",
+            str(input_path),
+            "--save_to_psd",
+            "--save_dir",
+            str(out_dir),
+            "--resolution",
+            str(int(params.get("resolution", 1280))),
+            spec["steps_flag"],
+            str(int(params.get("steps", 30))),
+            "--seed",
+            str(int(params.get("seed", 42))),
+            "--resolution_depth",
+            str(int(params.get("depth_resolution", 768))),
+        ]
+        for key in spec["repos"]:
+            if key not in weight_paths:
+                continue
+            flag = "--repo_id_layerdiff" if key.endswith("layerdiff") else "--repo_id_depth"
+            command.extend([flag, str(weight_paths[key])])
+        command.extend(spec["extra"])
+        if params.get("tblr_split", True):
+            command.append("--tblr_split")
+        if spec["group_offload_flag"] and (mode == "group_offload" or params.get("group_offload")):
+            command.append("--group_offload")
+        return command
+
+    def _weight_paths(self, mode: str) -> dict[str, Path]:
+        keys = MODE_COMMANDS[mode]["repos"]
+        return {key: self.registry.weight_path("seethrough", key) for key in keys}
+
+    def _guard_optional_capabilities(self, mode: str, params: dict) -> None:
+        caps = capability_map(self.registry)
+        requested = []
+        if params.get("tblr_split", True):
+            requested.append("tblr_split")
+        if mode in ("nf4", "blockswap"):
+            requested.append(mode)
+        blocked = [caps[key] for key in requested if key in caps and not caps[key]["available"]]
+        if blocked:
+            labels = "、".join(item["label"] for item in blocked)
+            raise CapabilityUnavailable(
+                f"可选能力未就绪：{labels}；不启动真实推理",
+                details={"requested": requested, "blocked": blocked},
+            )
 
     # ---------------------------------------------------------------- helpers
     @staticmethod

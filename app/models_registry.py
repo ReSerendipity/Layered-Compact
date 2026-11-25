@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from app.capabilities import probe_optional_capabilities
 from app.config import ROOT, configured_path, env_path, models_config
 from app.errors import ModelNotReady, NotFound
 
@@ -96,6 +97,7 @@ class ModelRegistry:
             "repo_dir": str(repo),
             "python": self.python_executable(),
             "weights": weights,
+            "optional": probe_optional_capabilities(self),
             "notes": [],
         }
 
@@ -118,7 +120,11 @@ class ModelRegistry:
             result = self.preflight(model_id)
             self._states[model_id] = "READY" if result.get("ready") else "NOT_READY"
             if result.get("ready"):
-                self._reasons[model_id] = "预检通过；首次真实任务在子进程加载模型"
+                blocked = [item["key"] for item in result.get("optional", []) if not item.get("available")]
+                reason = "预检通过；首次真实任务在子进程加载模型"
+                if blocked:
+                    reason += f"；可选能力缺失 {len(blocked)} 项（{', '.join(blocked)}），不影响核心 READY"
+                self._reasons[model_id] = reason
             else:
                 reasons = [item.get("hint", item.get("item", "")) for item in result.get("missing", [])]
                 self._reasons[model_id] = "；".join(reasons) or "未就绪"
@@ -189,6 +195,7 @@ class ModelRegistry:
                     "state": self._states.get(model_id, "NOT_READY"),
                     "state_reason": self._reasons.get(model_id, ""),
                     "missing": preflight.get("missing", []),
+                    "optional_capabilities": preflight.get("optional", []),
                     "weights": weights,
                     "total_size_gb": round(total, 1),
                     "notes": model.get("notes", []),

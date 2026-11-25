@@ -19,9 +19,14 @@ for name in (
     "LAYERED_MARIGOLD_PATH",
     "LAYERED_SAM_BODY_PATH",
     "LAYERED_QWEN_LAYERED_PATH",
+    "LAYERED_NF4_LAYERDIFF_PATH",
+    "LAYERED_NF4_MARIGOLD_PATH",
 ):
     os.environ[name] = os.path.join(_EMPTY, name.lower())
 os.environ.pop("LAYERED_SEETHROUGH_PYTHON", None)
+# Pin the LaMa checkpoint probe too, so optional TBLR state does not depend on
+# the test host's torch.hub cache.
+os.environ["LAYERED_LAMA_CKPT"] = os.path.join(_EMPTY, "lama_large_512px.ckpt")
 
 
 def make_png_bytes(width: int = 320, height: int = 240, color=(220, 80, 60, 255)) -> bytes:

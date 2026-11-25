@@ -11,6 +11,8 @@
 | 模型 | 角色 | 上游代码 / 许可 | 权重仓库 / 许可 | 体积 | 首版是否接入 |
 |---|---|---|---|---|---|
 | See-Through（LayerDiff 3D + Marigold） | 动漫插画拆层主路径 | https://github.com/shitagaki-lab/see-through · Apache-2.0 | `layerdifforg/seethroughv0.0.2_layerdiff3d` + `24yearsold/seethroughv0.0.1_marigold` · Open RAIL++-M | 约 12.6 GB（9.5 + 3.1） | 是（子进程调用官方脚本） |
+| NF4 预量化权重（可选） | 8GB 档 NF4 路径 | 同 See-Through | `24yearsold/seethroughv0.0.2_layerdiff3d_nf4` + `24yearsold/seethroughv0.0.1_marigold_nf4` · Open RAIL++-M（继承同上） | 未下载，未称重 | 否（仅预检；bf16 权重不能替代） |
+| LaMa inpainting（TBLR 依赖，可选） | 头发/手/耳/眼左右拆分修补 | 上游 `annotators/lama_inpainter` | `dreMaz/AnimeMangaInpainting` 的 `lama_large_512px.ckpt` · 许可以 HF 模型卡为准（本项目未核对） | 约 0.2 GB | 否（仅预检；首次运行由 torch.hub 下载） |
 | SAM Body Parsing | 可选身体部位解析 | 上游为 See-Through 可选 annotator | `24yearsold/l2d_sam_iter2` · Apache-2.0（用户基线） | 约 1.3 GB | 否（预检清单保留） |
 | Marigold anime fine-tune | 深度预览/排序辅助 | https://github.com/prs-eth/Marigold · Apache-2.0 | `24yearsold/seethroughv0.0.1_marigold` · Open RAIL++-M | 约 3.1 GB | 只读深度 PSD，不单独推理 |
 | Qwen-Image-Layered | 仅能力比较 | https://huggingface.co/Qwen/Qwen-Image-Layered · Apache-2.0 | 同仓库 · Apache-2.0 | 约 53.7 GB / 20B | 否（不接入 6–16GB 首版） |
@@ -96,8 +98,14 @@ New-Item -ItemType Junction -Path external\see-through\inference\assets -Target 
 # 需要先安装 huggingface_hub 并登录（如上游要求）
 hf download layerdifforg/seethroughv0.0.2_layerdiff3d --local-dir models/seethrough/layerdiff3d
 hf download 24yearsold/seethroughv0.0.1_marigold --local-dir models/seethrough/marigold
-# 可选
+# 可选：NF4 预量化权重（8GB 路径，bf16 权重不能替代）
+hf download 24yearsold/seethroughv0.0.2_layerdiff3d_nf4 --local-dir models/seethrough/layerdiff3d_nf4
+hf download 24yearsold/seethroughv0.0.1_marigold_nf4 --local-dir models/seethrough/marigold_nf4
+# 可选：SAM 权重
 hf download 24yearsold/l2d_sam_iter2 --local-dir models/seethrough/sam_body
+# 可选：TBLR 的 LaMa checkpoint 由官方代码 torch.hub 首次运行下载；也可手动放置
+# https://huggingface.co/dreMaz/AnimeMangaInpainting/resolve/main/lama_large_512px.ckpt
+# 到 %TORCH_HOME%/hub/checkpoints/，或设置 LAYERED_LAMA_CKPT 指向该文件
 ```
 
 旧版 CLI 可把 `hf download` 换成 `huggingface-cli download`。下载后每个目录应至少包含 `model_index.json`（SAM 可选目录不强制该 marker）。
@@ -123,6 +131,9 @@ $env:LAYERED_SEETHROUGH_PYTHON = "C:\path\to\see-through\.venv\Scripts\python.ex
 | `LAYERED_LAYERDIFF_PATH` | `models/seethrough/layerdiff3d` | LayerDiff 3D 权重目录 |
 | `LAYERED_MARIGOLD_PATH` | `models/seethrough/marigold` | Marigold 微调权重目录 |
 | `LAYERED_SAM_BODY_PATH` | `models/seethrough/sam_body` | 可选 SAM 权重目录 |
+| `LAYERED_NF4_LAYERDIFF_PATH` | `models/seethrough/layerdiff3d_nf4` | 可选 NF4 预量化 LayerDiff 目录 |
+| `LAYERED_NF4_MARIGOLD_PATH` | `models/seethrough/marigold_nf4` | 可选 NF4 预量化 Marigold 目录 |
+| `LAYERED_LAMA_CKPT` | 未设置 | 可选；显式指定 LaMa `lama_large_512px.ckpt`，不设则查 torch.hub 缓存 |
 | `LAYERED_QWEN_LAYERED_PATH` | `models/qwen-image-layered` | 仅比较，不接入 |
 | `LAYERED_WORKSPACE` | `workspace` | 上传/任务/产物目录 |
 | `LAYERED_CONFIG` | `config/models.yaml` | 模型清单 |
@@ -133,18 +144,28 @@ $env:LAYERED_SEETHROUGH_PYTHON = "C:\path\to\see-through\.venv\Scripts\python.ex
 |---|---|---|
 | `bf16` | `inference/scripts/inference_psd.py` | 默认；12–16 GB 档 |
 | `group_offload` | `inference/scripts/inference_psd.py` + `--group_offload` | 12 GB 紧档；更慢 |
-| `nf4` | `inference/scripts/inference_psd_quantized.py` | 8 GB 档；bitsandbytes Windows 兼容性需实机确认 |
+| `nf4` | `inference/scripts/inference_psd_quantized.py` | 8 GB 档；需预量化权重仓库 + `bitsandbytes`；本机未安装 |
 | `blockswap` | `inference/scripts/inference_psd_blockswap.py` | 8 GB 档；更慢 |
 
-本项目传入 `--repo_id_layerdiff`/`--repo_id_depth` 为本地权重路径，传 `--save_to_psd`、`--tblr_split`、`--resolution`、`--resolution_depth`、`--inference_steps`、`--seed` 等官方参数；不伪造模型输出。
+三个官方脚本的 argv 并不通用，本项目按模式各自构造（`MODE_COMMANDS`）：
+
+- `inference_psd.py`：`--inference_steps`、`--repo_id_layerdiff`、`--repo_id_depth`、可选 `--group_offload`；
+- `inference_psd_quantized.py`：`--num_inference_steps`、`--quant_mode nf4`、`--repo_id_layerdiff/--repo_id_depth`（必须指向 NF4 仓库）；`--group_offload` 上游默认已开，本项目不再额外传；
+- `inference_psd_blockswap.py`：`--num_inference_steps`，仅 `--repo_id_layerdiff`；深度仓库在上游脚本内硬编码为 `24yearsold/seethroughv0.0.1_marigold`，不接受本地路径覆盖。
+
+把 bf16 的 `--inference_steps`/`--repo_id_depth` 传给 `nf4`/`blockswap` 会在 argparse 阶段直接失败，因此 `tests/test_resolution_and_capabilities.py` 对每个模式做白名单断言（只构造命令，不启动推理）。
+
+本项目传入 `--repo_id_layerdiff`/`--repo_id_depth` 为本地权重路径，传 `--save_to_psd`、`--tblr_split`、`--resolution`、`--resolution_depth`、`--inference_steps`/`--num_inference_steps`、`--seed` 等官方参数；不伪造模型输出。
 
 ## 7. 未测项
 
-- 权重不入库；本机 `models/` 下的 LayerDiff 3D、Marigold 为用户自备，SAM、Qwen 未下载。
-- 真实 See-Through 只在本机 512 / `--group_offload` 闭环（CLI 与 Web 工作台各一次）；1280/1024 未测。
+- 权重不入库；本机 `models/` 下的 LayerDiff 3D、Marigold 为用户自备，SAM、Qwen、NF4 预量化仓库、LaMa checkpoint 未下载。
+- 真实 See-Through 只在本机 512 / `--group_offload` 闭环（CLI 与 Web 工作台各一次）；1280/1024/768 未测。
 - 512 档实测：`nvidia-smi` 采样峰值 10,400 MiB，Web 闭环耗时 337 s；1280 与 8/16GB 档峰值未测。
-- 未验证 bitsandbytes NF4 在本机 Windows 的可用性。
-- 未验证官方脚本全部参数组合；只按官方 `inference_psd.py` 的参数名接入。
+- 未验证 bitsandbytes NF4 在本机 Windows 的可用性（官方环境未安装 `bitsandbytes`，且缺 NF4 预量化权重）。
+- TBLR 未回归：缺 LaMa checkpoint；SAM body parsing 未回归：缺权重与 `detectron2/mmcv/mmdet` 运行时。
+- block swap 只有命令构造与脚本存在性验证，未跑真实 8GB 推理；该脚本内部硬编码 Marigold 仓库，离线时依赖 HF 缓存。
+- 未验证官方脚本全部参数组合；只按三个官方脚本各自的 argparse 构造 argv（见 §6 白名单）。
 - PSD 只验证了 psd-tools 1.27.0 的 reopen 结构；未与 Adobe Photoshop 做像素级比对。
 
 ## 8. 许可合规提示

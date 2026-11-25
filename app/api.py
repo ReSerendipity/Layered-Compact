@@ -36,6 +36,7 @@ from app.config import (
 )
 from app.errors import (
     AppError,
+    CapabilityUnavailable,
     DepthUnavailable,
     ExportVerificationFailed,
     InvalidImage,
@@ -360,6 +361,15 @@ def upload_image_file(upload_id: str) -> FileResponse:
     return FileResponse(record.path, media_type="image/png", filename=f"{upload_id}.png")
 
 
+def _requested_capabilities(params: JobParams) -> list[str]:
+    requested: list[str] = []
+    if params.low_vram_mode in ("nf4", "blockswap"):
+        requested.append(params.low_vram_mode)
+    if params.tblr_split:
+        requested.append("tblr_split")
+    return requested
+
+
 @router.post("/jobs", status_code=202)
 def create_job(body: JobCreate) -> dict:
     source = _lookup_upload(body.upload_id)
@@ -374,6 +384,15 @@ def create_job(body: JobCreate) -> dict:
             raise ModelNotReady(
                 "See-Through 未就绪：官方仓库或权重缺失，拒绝静默假拆层",
                 details={"model_id": "seethrough", "missing": registry.preflight("seethrough").get("missing", [])},
+            )
+        caps = {item["key"]: item for item in registry.preflight("seethrough").get("optional", [])}
+        requested = _requested_capabilities(body.params)
+        blocked = [caps[key] for key in requested if key in caps and not caps[key]["available"]]
+        if blocked:
+            labels = "、".join(item["label"] for item in blocked)
+            raise CapabilityUnavailable(
+                f"可选能力未就绪：{labels}；核心 See-Through 不受影响，但本次参数组合不会启动",
+                details={"requested": requested, "blocked": blocked},
             )
     params = body.params.model_dump()
     job = job_manager.submit(

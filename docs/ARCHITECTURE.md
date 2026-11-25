@@ -42,6 +42,7 @@ runnable on CPU.
 | `app/config.py` | Root paths, upload limits, model manifest loading, `LAYERED_*` env overrides |
 | `app/errors.py` | Typed `AppError` subclasses mapped to stable HTTP codes |
 | `app/models_registry.py` | Model manifest and preflight state machine; checks official repo, `inference_psd.py`, `model_index.json` markers |
+| `app/capabilities.py` | Filesystem probes for optional TBLR/SAM/NF4/block-swap dependencies; never gates the core READY state |
 | `app/adapters/seethrough.py` | Builds official CLI command, streams stdout for progress, terminates on cancel/timeout, parses output PSD and `_depth.psd` |
 | `app/adapters/marigold.py` | Reads depth PSD only; never fakes a Marigold inference |
 | `app/pipeline/layers.py` | `Layer` dataclass, alpha trim, composite, demo watermark, safe naming, depth sort/preview |
@@ -91,6 +92,33 @@ layers when weights are missing.
 
 Marigold is also preflighted separately; Qwen-Image-Layered is always
 `NOT_READY` with `scope` reason because it is comparison-only and 20B.
+
+### 4.1 Optional capabilities are a separate contract
+
+`probe_optional_capabilities()` returns one record per optional path and is
+attached to `/api/models` as `optional_capabilities`:
+
+| Key | Dependency probed | Missing means |
+|---|---|---|
+| `tblr_split` | LaMa checkpoint (`torch.hub` cache or `LAYERED_LAMA_CKPT`) | hair/hand/ear/eye split would fail inside upstream `further_extr` |
+| `sam_body` | `sam_body` weight dir, `parse_live2d.py`, `detectron2`/`mmcv`/`mmdet` | SAM parsing entry unusable |
+| `nf4` | NF4 pre-quantized repos, `bitsandbytes`, `inference_psd_quantized.py` | 8GB NF4 path unusable; bf16 weights are not a substitute |
+| `blockswap` | `inference_psd_blockswap.py` + bf16 weights | 8GB block-swap path unusable |
+
+Rules enforced by tests:
+
+- a blocked optional capability never appears in the core `missing` list and
+  never changes `state`; the READY reason only appends a count;
+- requesting a blocked path (`tblr_split=true`, `low_vram_mode=nf4|blockswap`)
+  on `POST /api/jobs` returns 409 `OPTIONAL_CAPABILITY_UNAVAILABLE` before the
+  job is queued; the adapter repeats the guard before spawning a subprocess;
+- `real_run_verified=false` is reported for every optional path, even when its
+  dependencies are present (block swap on this host).
+
+Per-mode argv is declared in `MODE_COMMANDS` because the three upstream scripts
+do not share flags: NF4 uses `--quant_mode nf4` + `--num_inference_steps` and
+requires the NF4 weight dirs; block swap uses `--num_inference_steps` and has no
+`--repo_id_depth` (the depth repo is hardcoded upstream).
 
 ## 5. DEMO semantics
 
@@ -154,6 +182,7 @@ project therefore uses `mode="RGBA"`; this is covered by tests and
 | Failure | Behavior |
 |---|---|
 | Missing weights/repo | `NOT_READY`, 409 `MODEL_NOT_READY`; no fake layers |
+| Requested optional path blocked | 409 `OPTIONAL_CAPABILITY_UNAVAILABLE` with per-item reason; core state untouched |
 | Bad upload | 415 `UNSUPPORTED_IMAGE` or 400 `INVALID_IMAGE`; size/px limits |
 | Bad job params | 422 `VALIDATION_ERROR` |
 | Duplicate layer name | 409 `LAYER_NAME_CONFLICT` |

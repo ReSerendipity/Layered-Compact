@@ -1,6 +1,6 @@
 schema_version: 1
 project:
-  name: Layered-Lite
+  name: Layered-Compact
   version: 0.1.0
   status: CODE_READY_MODEL_UNTESTED
   boundary: "本地动漫插画图层拆分与 PSD 导出；不是通用文生图、指令编辑或超分工具。"

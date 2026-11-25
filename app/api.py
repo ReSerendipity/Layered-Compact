@@ -1,4 +1,4 @@
-"""HTTP API for the local Layered-Lite workbench."""
+"""HTTP API for the local Layered-Compact workbench."""
 from __future__ import annotations
 
 import hashlib

@@ -68,7 +68,7 @@ def main() -> int:
 
             index = client.get(f"{BASE}/")
             summary["checks"].append(
-                {"name": "index_html", "ok": index.status_code == 200 and "Layered-Lite" in index.text}
+                {"name": "index_html", "ok": index.status_code == 200 and "Layered-Compact" in index.text}
             )
 
             models = client.get(f"{BASE}/api/models").json()

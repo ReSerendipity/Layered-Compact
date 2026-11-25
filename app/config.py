@@ -12,7 +12,7 @@ from typing import Any
 
 import yaml
 
-APP_NAME = "Layered-Lite"
+APP_NAME = "Layered-Compact"
 APP_VERSION = "0.1.0"
 STATUS_LABEL = "CODE_READY_MODEL_UNTESTED"
 

@@ -1,6 +1,6 @@
 # Architecture
 
-Layered-Lite is a single-user local web workbench.  It deliberately keeps
+Layered-Compact is a single-user local web workbench.  It deliberately keeps
 the heavy model runtime outside the FastAPI process: the official
 See-Through pipeline runs in a child Python interpreter, and the web process
 only orchestrates, parses the resulting PSD, and serves the UI/artifacts.

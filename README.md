@@ -1,4 +1,4 @@
-# Layered-Lite
+# Layered-Compact
 
 本地动漫插画**图层拆分 + PSD 导出**工作台。输入一张动漫插画，使用 See-Through（LayerDiff 3D + Marigold）拆成语义 RGBA 图层，在浏览器里编辑图层，并导出可 reopen 验证的 PNG/PSD。
 
@@ -30,7 +30,7 @@
 前置：Windows + Python 3.12（本项目在 `C:\Python312\python.exe` 下验证）。
 
 ```powershell
-cd C:\Users\Doro\APP\repository\Layered-Lite
+cd C:\Users\Doro\APP\repository\Layered-Compact
 C:\Python312\python.exe -m venv .venv
 .venv\Scripts\python.exe -m pip install -U pip
 .venv\Scripts\pip.exe install -r requirements.txt
@@ -95,7 +95,7 @@ external\see-through\.venv\Scripts\python.exe scripts\run_seethrough_real.py `
 ## 6. 目录结构
 
 ```text
-Layered-Lite/
+Layered-Compact/
   app/
     api.py                 # HTTP 路由、上传、图层编辑、导出
     main.py                # FastAPI 入口，只由 run 脚本绑定 127.0.0.1

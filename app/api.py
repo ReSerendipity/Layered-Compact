@@ -122,7 +122,7 @@ class ArtifactRecord:
 
 # --------------------------------------------------------------------------- schemas
 class JobParams(BaseModel):
-    resolution: Literal[768, 1024, 1280] = 1280
+    resolution: Literal[512, 768, 1024, 1280] = 1280
     steps: int = Field(30, ge=10, le=60)
     seed: int = Field(42, ge=0, le=2_147_483_647)
     low_vram_mode: Literal["bf16", "group_offload", "nf4", "blockswap"] = "bf16"

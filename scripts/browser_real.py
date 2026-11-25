@@ -108,6 +108,9 @@ def main(argv=None) -> int:
         "model_list_loaded": False,
         "notready_visible": False,
         "source_upload_preview": False,
+        "resolution_512_option": False,
+        "default_resolution_preserved": False,
+        "resolution_512_sent": False,
         "runreal_disabled_in_not_ready": False,
         "no_job_created": False,
         "no_third_party_requests": False,
@@ -122,9 +125,11 @@ def main(argv=None) -> int:
     console_lines: list[str] = []
     page_errors: list[str] = []
     network: list[dict] = []
+    job_requests: list[dict] = []
     screenshots: list[dict] = []
     artifacts: dict = {}
     status_payload: dict = {}
+    resolution_trace: dict = {}
     error_msg = ""
 
     with sync_playwright() as pw:
@@ -142,6 +147,17 @@ def main(argv=None) -> int:
             {"method": r.request.method, "url": r.url, "status": r.status,
              "resource_type": r.request.resource_type}
         ))
+
+        def capture_job_request(req) -> None:
+            if req.method != "POST" or "/api/jobs" not in req.url:
+                return
+            try:
+                body = req.post_data_json or {}
+            except Exception:  # noqa: BLE001
+                body = {}
+            job_requests.append(body if isinstance(body, dict) else {})
+
+        page.on("request", capture_job_request)
 
         def same_origin(url: str) -> bool:
             p = urlparse(url)
@@ -194,6 +210,17 @@ def main(argv=None) -> int:
             "document.getElementById('demoBanner').classList.contains('hidden')"
         )
 
+        resolution_options = page.locator("#resolution option").evaluate_all(
+            "(els) => els.map((el) => el.value)"
+        )
+        resolution_trace = {
+            "options": resolution_options,
+            "default": page.input_value("#resolution"),
+            "sent": None,
+        }
+        checks["resolution_512_option"] = resolution_options[:1] == ["512"]
+        checks["default_resolution_preserved"] = resolution_trace["default"] == "1280"
+
         no_overflow = layout["scrollWidth"] <= layout["innerWidth"] + 1
         main_ok = layout["mainWidth"] > 0 and layout["mainHeight"] > 0 and layout["mainRight"] <= layout["innerWidth"] + 1
 
@@ -220,8 +247,18 @@ def main(argv=None) -> int:
             )
             checks["no_job_created"] = not posts and not job_panel_visible
         else:
-            options = page.locator("#resolution option").all_inner_texts()
-            page.select_option("#resolution", "512" if "512" in options else "768")
+            if not checks["resolution_512_option"]:
+                print(f"[blocked] #resolution 缺少 512 档位：{resolution_options}；真实阶段拒绝回退 768",
+                      file=sys.stderr)
+                ctx.close()
+                browser.close()
+                return 2
+            page.select_option("#resolution", "512")
+            if page.input_value("#resolution") != "512":
+                print("[blocked] #resolution 未能选中 512；真实阶段拒绝继续", file=sys.stderr)
+                ctx.close()
+                browser.close()
+                return 2
             page.select_option("#lowVramMode", "group_offload")
             if page.locator("#tblrSplit").is_checked():
                 page.uncheck("#tblrSplit")
@@ -231,6 +268,14 @@ def main(argv=None) -> int:
                 "!document.getElementById('jobPanel').classList.contains('hidden')",
                 timeout=30_000,
             )
+            deadline = time.time() + 30.0
+            while not job_requests and time.time() < deadline:
+                page.wait_for_timeout(200)
+            sent = (job_requests[-1].get("params") or {}).get("resolution") if job_requests else None
+            resolution_trace["sent"] = sent
+            checks["resolution_512_sent"] = sent == 512
+            if not checks["resolution_512_sent"]:
+                error_msg = f"任务请求未携带 512（实际 {sent!r}），拒绝以 768 冒充验收"
             shot("02-progress.png")
             page.wait_for_function(
                 "document.getElementById('jobStatus').textContent === '已完成'",
@@ -279,9 +324,11 @@ def main(argv=None) -> int:
 
     if args.prepare_only:
         required = ["status_not_ready", "model_list_loaded", "notready_visible",
-                    "source_upload_preview", "runreal_disabled_in_not_ready", "no_job_created"]
+                    "source_upload_preview", "runreal_disabled_in_not_ready", "no_job_created",
+                    "resolution_512_option", "default_resolution_preserved"]
     else:
         required = ["status_ready", "no_demo", "source_upload_preview", "real_job_started",
+                    "resolution_512_option", "resolution_512_sent",
                     "terminal_success", "result_visible", "download_nonempty", "artifact_valid"]
     ok = (error_msg == "" and all(checks[k] for k in required)
           and checks["screenshots_valid"] and checks["no_third_party_requests"])
@@ -297,6 +344,7 @@ def main(argv=None) -> int:
         "input": {"path": str(input_path), "bytes": input_path.stat().st_size,
                   "sha256": sha256_file(input_path)},
         "checks": checks,
+        "resolution": resolution_trace,
         "artifacts": artifacts,
         "screenshots": screenshots,
         "service_log": "见 console.log 与服务端日志",
@@ -311,6 +359,7 @@ def main(argv=None) -> int:
         "duration_s": round(time.time() - t0, 2),
         "status_payload": status_payload,
         "layout": layout,
+        "resolution": resolution_trace,
         "requests": len(network),
         "third_party_requests": len(third_party),
         "exit_code": 0 if ok else 1,

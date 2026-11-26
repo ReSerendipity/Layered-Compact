@@ -18,6 +18,9 @@ workspace/
 models/
 external/
 
+# Local edit backups (per-task backup before modifying tracked files)
+backups/
+
 # Logs and editor files
 *.log
 .idea/

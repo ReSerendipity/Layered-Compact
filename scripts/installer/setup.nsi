@@ -4,6 +4,12 @@
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "StrFunc.nsh"
+; CLI global command: PATH add/remove needs string search/replace. StrFunc's
+; uninstall variants must be Using'd separately from the install variants.
+${Using:StrFunc} StrStr
+${Using:StrFunc} UnStrStr
+${Using:StrFunc} UnStrRep
 
 !define APP_NAME "Layered-Compact"
 !define APP_DISPLAY_NAME "Layered-Compact 图层拆分工作台"
@@ -59,6 +65,71 @@ Var KEEP_DATA
 Var VOL_INDEX
 Var VOL_TOTAL
 Var VOL_NAME
+
+; ---------- CLI 全局命令：把 $INSTDIR 追加到当前用户 PATH（幂等）----------
+; 无参数：直接使用 $INSTDIR。函数内部 $0/$1/$2/$3 自行压栈保存。
+; 只在 PATH 中不存在该条目时追加，避免重复安装/升级产生重复项。
+Function AddToUserPath
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  ReadRegStr $1 HKCU "Environment" "Path"
+  ${StrStr} $2 "$1" "$INSTDIR"
+  ${If} $2 == ""
+    ${If} $1 == ""
+      StrCpy $1 "$INSTDIR"
+    ${Else}
+      StrCpy $3 "$1" 1 -1
+      ${If} $3 == ";"
+        StrCpy $1 "$1$INSTDIR"
+      ${Else}
+        StrCpy $1 "$1;$INSTDIR"
+      ${EndIf}
+    ${EndIf}
+    WriteRegExpandStr HKCU "Environment" "Path" "$1"
+    SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
+    DetailPrint "已将 CLI 命令目录加入当前用户 PATH: $INSTDIR"
+  ${Else}
+    DetailPrint "CLI 命令目录已在当前用户 PATH 中，跳过"
+  ${EndIf}
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; ---------- 卸载：从当前用户 PATH 精确移除 $INSTDIR 条目 ----------
+Function un.RemoveFromUserPath
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  ReadRegStr $1 HKCU "Environment" "Path"
+  ${UnStrStr} $2 "$1" "$INSTDIR"
+  ${IfNot} $2 == ""
+    ${UnStrRep} $1 "$1" ";$INSTDIR" ""
+    ${UnStrRep} $1 "$1" "$INSTDIR;" ""
+    ${UnStrRep} $1 "$1" "$INSTDIR" ""
+    ${UnStrRep} $1 "$1" ";;" ";"
+    ${UnStrRep} $1 "$1" ";;" ";"
+    StrCpy $3 "$1" 1
+    ${If} $3 == ";"
+      StrCpy $1 "$1" "" 1
+    ${EndIf}
+    StrCpy $3 "$1" 1 -1
+    ${If} $3 == ";"
+      StrCpy $1 "$1" -1
+    ${EndIf}
+    WriteRegExpandStr HKCU "Environment" "Path" "$1"
+    SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
+    DetailPrint "已从当前用户 PATH 移除 CLI 命令目录: $INSTDIR"
+  ${EndIf}
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
 
 ; ---------- 终止运行中的壳与 Python 子进程 ----------
 !macro KillRunning
@@ -155,9 +226,16 @@ Section "${APP_DISPLAY_NAME}" SEC_APP
   CreateDirectory "${USER_DATA_DIR}\workspace"
   CreateDirectory "${USER_DATA_DIR}\logs"
 
+  ; ---------- CLI 全局命令：内嵌 shim + 注册当前用户 PATH ----------
+  ; shim 放在安装根目录（PATH 加入的是这一层），运行时再定位 app\.venv。
+  SetOutPath "$INSTDIR"
+  File "layered.cmd"
+  Call AddToUserPath
+
   ; 快捷方式（桌面 + 开始菜单，固定文件夹名以便静默安装/卸载一致）
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_DISPLAY_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_DISPLAY_NAME} CLI.lnk" "$SYSDIR\cmd.exe" '/k "$INSTDIR\layered.cmd" --help'
   CreateShortcut "$DESKTOP\${APP_DISPLAY_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 
   ; HKCU 注册
@@ -193,7 +271,12 @@ Section "Uninstall"
 
   Delete "$DESKTOP\${APP_DISPLAY_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_DISPLAY_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\${APP_DISPLAY_NAME} CLI.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"
+
+  ; CLI 全局命令：先移除 PATH 条目，再删 shim（删注册表键前处理）
+  Call un.RemoveFromUserPath
+  Delete "$INSTDIR\layered.cmd"
 
   DeleteRegKey HKCU "${APP_REG_KEY}"
   DeleteRegKey HKCU "${UNINST_KEY}"

@@ -173,6 +173,15 @@
       }
 
       await bridge.listen("startup-status", (event) => render(event.payload));
+      // 自更新第 7 步：应用即将退出，安装器装完会自动重启；不会出现 update-done。
+      await bridge.listen("update-installing", (event) => {
+        const message = (event.payload && event.payload.message) || "应用即将关闭，安装程序将自动完成更新并重新启动。";
+        $("statusText").textContent = message;
+        $("spinner").hidden = true;
+        $("actions").hidden = true;
+        $("errorText").hidden = true;
+        $("missingList").hidden = true;
+      });
       try {
         render(await bridge.invoke("get_startup_status"));
       } catch (err) {

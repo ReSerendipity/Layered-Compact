@@ -252,6 +252,17 @@ Section "${APP_DISPLAY_NAME}" SEC_APP
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" ${ESTIMATED_SIZE_KB}
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  ; ---------- 更新路线：自更新第 7 步（安装器自动重启）----------
+  ; 应用内更新器下载本安装包后以 `/S /RELAUNCH` 启动；安装完自动拉起主程序，
+  ; 实现「退出 → 静默安装 → 自动回来」闭环。普通安装不带该标志，行为不变。
+  ; StrFunc 的 StrStr 已在安装段 Using；用 $CMDLINE 检测避免引入额外插件。
+  ${StrStr} $0 "$CMDLINE" "/RELAUNCH"
+  ${If} $0 != ""
+    DetailPrint "更新安装完成，正在重新启动 ${APP_DISPLAY_NAME}…"
+    Exec '"$INSTDIR\${APP_EXE}"'
+  ${EndIf}
+
   RMDir /r "$TOOLSDIR"
 SectionEnd
 

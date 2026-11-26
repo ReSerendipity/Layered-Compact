@@ -1,0 +1,113 @@
+name: Verify Auto-Relaunch
+
+# 自更新第 7 步端到端验收：在 GitHub runner 上真跑 NSIS /S /RELAUNCH，
+# 验证「安装完自动拉起应用」成立（单一完整包路线，无增量包）。
+# 触发：workflow_dispatch 输入 tag（如 v0.1.0）。
+# 判据：安装器退出后 Layered-Compact.exe 进程自动出现 + 版本文件正确。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要验收的 Release tag（如 v0.1.0）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (gh CLI needs git repo context)
+        uses: actions/checkout@v4
+
+      - name: Resolve version from tag
+        id: target
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag }}"
+          $ver = $tag -replace '^v', ''
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "tag 格式错误: $tag" }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "target: tag=$tag version=$ver"
+
+      - name: Download full installer from Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.target.outputs.tag }}"
+          $ver = "${{ steps.target.outputs.version }}"
+          New-Item -ItemType Directory -Path 'dist/verify' -Force | Out-Null
+          gh release download $tag --repo "${{ github.repository }}" --pattern "Layered-Compact-Setup-v$ver.exe" --dir 'dist/verify'
+          if ($LASTEXITCODE -ne 0) { throw "下载安装包失败: $tag" }
+          $exe = "dist/verify/Layered-Compact-Setup-v$ver.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "未见安装包: $exe" }
+          Get-Item -LiteralPath $exe | Select-Object Name, Length | Format-Table
+
+      - name: Verify SHA256
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.target.outputs.version }}"
+          $exe = "dist/verify/Layered-Compact-Setup-v$ver.exe"
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $shaFile = "$exe.sha256"
+          if (Test-Path -LiteralPath $shaFile) {
+            $expected = (Get-Content -LiteralPath $shaFile -Raw).Trim().Split(' ')[0]
+            if ($hash -ne $expected) { throw "SHA256 不匹配: expected=$expected actual=$hash" }
+          } else {
+            Write-Warning "Release 无 .sha256 资产，跳过比对（实际 hash: $hash）"
+          }
+
+      - name: No pre-existing app (clean runner sanity)
+        shell: pwsh
+        run: |
+          $procs = Get-Process -Name 'Layered-Compact' -ErrorAction SilentlyContinue
+          if ($procs) { Write-Warning "runner 上意外已有 Layered-Compact 进程，验收前先关闭"; $procs | Stop-Process -Force }
+          Write-Host "clean runner: no Layered-Compact process before install"
+
+      - name: Install with /S /RELAUNCH
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.target.outputs.version }}"
+          $exe = (Resolve-Path "dist/verify/Layered-Compact-Setup-v$ver.exe").Path
+          Write-Host "launching installer with /S /RELAUNCH: $exe"
+          # NSIS 安装完会 Exec 拉起应用；安装器自身随后退出。
+          $p = Start-Process -FilePath $exe -ArgumentList '/S','/RELAUNCH' -PassThru
+          $p | Wait-Process -Timeout 900 -ErrorAction Stop
+          Write-Host "installer exited with code $($p.ExitCode)"
+
+      - name: Assert app auto-relaunched
+        shell: pwsh
+        run: |
+          $ok = $false
+          # 注意：$pid 是 PowerShell 只读自动变量，必须用别的名字
+          $appPid = $null
+          for ($i = 0; $i -lt 60; $i++) {
+            $p = Get-Process -Name 'Layered-Compact' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($p) { $ok = $true; $appPid = $p.Id; break }
+            Start-Sleep -Seconds 5
+          }
+          if (-not $ok) { throw "FAIL: 安装器退出后 5 分钟内应用未自动重启（第 7 步缺失）" }
+          Write-Host "PASS: 应用已自动重启，PID=$appPid（无需人工点击图标）"
+
+      - name: Assert installed version
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.target.outputs.version }}"
+          $cfg = Join-Path $env:LOCALAPPDATA 'Programs\Layered-Compact\app\config\models.yaml'
+          if (-not (Test-Path -LiteralPath $cfg)) { throw "未见安装后版本文件: $cfg" }
+          $content = Get-Content -LiteralPath $cfg -Raw
+          if ($content -notmatch "(?m)^\s{2}version:\s*$ver\s*$") { throw "版本不符: expected=$ver in $cfg" }
+          Write-Host "PASS: 版本正确 ($ver)"
+
+      - name: Assert service healthy (best effort)
+        shell: pwsh
+        run: |
+          # 桌面壳端口动态分配，无法固定探测；以壳进程存活为第 7 步判据。
+          $p = Get-Process -Name 'Layered-Compact' -ErrorAction SilentlyContinue
+          if ($p) { Write-Host "PASS: 壳进程存活，端口由 startup-status 动态分配"; exit 0 }
+          Write-Warning "壳进程未存活（runner 无模型/torch，可能只是后端缺依赖）"

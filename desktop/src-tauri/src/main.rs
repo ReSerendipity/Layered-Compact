@@ -5,6 +5,7 @@ mod health_check;
 mod paths;
 mod port_manager;
 mod python_process;
+mod updater;
 mod window;
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -294,6 +295,40 @@ fn open_models_dir() -> Result<String, String> {
     Ok(dir.display().to_string())
 }
 
+/// 自更新：校验完整包 SHA256 → 广播 update-installing → 启动 /S /RELAUNCH 安装器。
+/// 安装器会 KillRunning 杀掉本进程，事件必须在 spawn 前发完。
+#[tauri::command]
+fn install_update(app: AppHandle, installer_path: String, expected_sha256: String, version: String) -> Result<(), String> {
+    use updater::{asset_name, installer_args, launch_installer, sha256_file, verify_sha256};
+
+    // 单一完整包契约：只接受官网同款完整 exe 名，拒绝增量/任意改名包。
+    let expected_name = asset_name(&version);
+    let path = std::path::PathBuf::from(&installer_path);
+    let actual_name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    if actual_name != expected_name {
+        return Err(format!("安装包名不符（单一完整包路线）: expected={expected_name}, actual={actual_name}"));
+    }
+    if !path.is_file() {
+        return Err(format!("安装包不存在: {installer_path}"));
+    }
+    let actual = sha256_file(&path).map_err(|e| format!("{e:#}"))?;
+    verify_sha256(&actual, &expected_sha256).map_err(|e| format!("{e:#}"))?;
+    log::info!(
+        "更新包校验通过，准备启动安装器（参数 {:?}）: {}",
+        installer_args(),
+        path.display()
+    );
+    if let Err(e) = app.emit(
+        "update-installing",
+        serde_json::json!({"message": "应用即将关闭，安装程序将自动完成更新并重新启动。"}),
+    ) {
+        log::warn!("广播 update-installing 失败：{e}");
+    }
+    launch_installer(&path).map_err(|e| format!("{e:#}"))?;
+    // 安装器带 /RELAUNCH，装完自动拉起应用；此处有序退出，无需强杀兜底。
+    std::process::exit(0);
+}
+
 #[tauri::command]
 fn open_model_guide() -> Result<String, String> {
     let app_dir = resolve_app_dir();
@@ -488,6 +523,7 @@ fn main() {
             retry_start,
             open_models_dir,
             open_model_guide,
+            install_update,
         ])
         .setup(setup)
         .build(tauri::generate_context!())

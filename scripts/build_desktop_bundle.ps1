@@ -57,11 +57,28 @@ function Convert-ToBytes([string]$Text) {
     }
     return [long]$Text
 }
+function Invoke-Native {
+    # Windows PowerShell 5.1 会把原生命令的 stderr（只要重定向 2>&1 或 2>$null）升级为终止错误，
+    # 即使 $ErrorActionPreference='Stop'。统一在局部降级为 Continue，成败仍由 $LASTEXITCODE 判定。
+    param(
+        [Parameter(Mandatory = $true)][string]$Exe,
+        [string[]]$Arguments = @()
+    )
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $Exe @Arguments 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    return [pscustomobject]@{ Code = $code; Output = @($output) }
+}
 function Remove-TreeFast([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return }
     $full = (Resolve-Path -LiteralPath $Path).Path
     if ($full.Length -lt 12) { throw "拒绝删除可疑路径：$full" }
-    & cmd /c "rmdir /s /q `"$full`"" 2>$null | Out-Null
+    Invoke-Native -Exe 'cmd' -Arguments @('/c', "rmdir /s /q `"$full`"") | Out-Null
 }
 function Copy-TreeBulk([string]$Source, [string]$Dest, [string[]]$ExcludeDirs = @(), [string[]]$ExcludeFiles = @()) {
     if (-not (Test-Path -LiteralPath $Source)) { throw "源不存在：$Source" }
@@ -69,8 +86,8 @@ function Copy-TreeBulk([string]$Source, [string]$Dest, [string[]]$ExcludeDirs = 
     $roboArgs = @($Source, $Dest, '/E', '/XJ', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1')
     if ($ExcludeDirs.Count -gt 0) { $roboArgs += '/XD'; $roboArgs += $ExcludeDirs }
     if ($ExcludeFiles.Count -gt 0) { $roboArgs += '/XF'; $roboArgs += $ExcludeFiles }
-    $out = & robocopy @roboArgs 2>&1
-    if ($LASTEXITCODE -ge 8) { throw "robocopy 失败（$LASTEXITCODE）：$($out | Select-Object -Last 5)" }
+    $r = Invoke-Native -Exe 'robocopy' -Arguments $roboArgs
+    if ($r.Code -ge 8) { throw "robocopy 失败（$($r.Code)）：$($r.Output | Select-Object -Last 5)" }
 }
 function Get-TreeStats([string]$Path) {
     $files = @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue)
@@ -80,8 +97,9 @@ function Get-TreeStats([string]$Path) {
 }
 function Invoke-Logged([string]$Name, [string]$LogDir, [string]$Exe, [string[]]$Arguments) {
     $log = Join-Path $LogDir "$Name.log"
-    $output = & $Exe @Arguments 2>&1
-    $code = $LASTEXITCODE
+    $r = Invoke-Native -Exe $Exe -Arguments $Arguments
+    $output = $r.Output
+    $code = $r.Code
     $output | Tee-Object -FilePath $log | Out-Null
     return [pscustomobject]@{ Code = $code; Output = @($output) }
 }
@@ -286,8 +304,9 @@ sys.exit(1 if missing else 0)
     $extPy = Join-Path $runtimeDir 'ext-venv\Scripts\python.exe'
     for ($round = 1; $round -le 12; $round++) {
         $env:PYTHONDONTWRITEBYTECODE = '1'
-        $out = & $extPy -B $probePath 2>&1
-        $code = $LASTEXITCODE
+        $probeRun = Invoke-Native -Exe $extPy -Arguments @('-B', $probePath)
+        $out = $probeRun.Output
+        $code = $probeRun.Code
         if ($code -eq 0) { break }
         $tops = @($out | Select-String -Pattern 'MISSING:([^:]+):' -AllMatches |
             ForEach-Object { $_.Matches } | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
@@ -317,7 +336,7 @@ sys.exit(1 if missing else 0)
             Write-Host "    · 第 $round 轮补齐依赖：$top（来自本机 system site-packages，未联网下载）"
         }
     }
-    if ($LASTEXITCODE -ne 0) { throw 'See-Through venv 依赖闭合失败（12 轮内未补齐）' }
+    if ($code -ne 0) { throw 'See-Through venv 依赖闭合失败（12 轮内未补齐）' }
     Write-Host ("    · 依赖补齐清单：" + (($copied | Sort-Object -Unique) -join ', '))
     Remove-Item Env:PYTHONDONTWRITEBYTECODE -ErrorAction SilentlyContinue
 
@@ -334,8 +353,9 @@ print("engine_import_ok", torch.__version__)
     [System.IO.File]::WriteAllText($engineProbePath, $engineProbe, (New-Object System.Text.UTF8Encoding($false)))
     $env:PYTHONPATH = $repoCommon
     $env:PYTHONDONTWRITEBYTECODE = '1'
-    $out = & $extPy -B $engineProbePath 2>&1
-    if ($LASTEXITCODE -ne 0) { throw ("官方 See-Through 入口导入失败：" + ($out | Select-Object -Last 20 | Out-String)) }
+    $engineRun = Invoke-Native -Exe $extPy -Arguments @('-B', $engineProbePath)
+    $out = $engineRun.Output
+    if ($engineRun.Code -ne 0) { throw ("官方 See-Through 入口导入失败：" + ($out | Select-Object -Last 20 | Out-String)) }
     Write-Host ("    · " + (($out | Select-Object -Last 1)))
     Remove-Item Env:PYTHONPATH, Env:PYTHONDONTWRITEBYTECODE -ErrorAction SilentlyContinue
 
@@ -360,7 +380,9 @@ print("engine_import_ok", torch.__version__)
         extra_top_level = ($copied | Sort-Object -Unique)
         prepared_utc    = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
     }
-    $info | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $runtimeMarker -Encoding utf8
+    # 显式无 BOM 写入（`Set-Content -Encoding utf8` 在 Windows PowerShell 5.1 会带 BOM）。
+    $infoJson = ($info | ConvertTo-Json -Depth 5)
+    [System.IO.File]::WriteAllText($runtimeMarker, ($infoJson + "`n"), (New-Object System.Text.UTF8Encoding($false)))
 }
 
 # ------------------------------------------------------- cargo 门禁 ----
@@ -469,12 +491,12 @@ if ($SkipSmoke) {
     Write-Host "    · shell 日志：$shellLog"
     Write-Host "    · python 日志：$($pythonLog.FullName)"
 
-    & taskkill /PID $process.Id 2>$null | Out-Null
+    Invoke-Native -Exe 'taskkill' -Arguments @('/PID', "$($process.Id)") | Out-Null
     $graceDeadline = (Get-Date).AddSeconds(20)
     while (-not $process.HasExited -and (Get-Date) -lt $graceDeadline) { Start-Sleep -Milliseconds 500 }
     if (-not $process.HasExited) {
         Write-Warning '壳未在 20s 内退出，强制杀进程树'
-        & taskkill /PID $process.Id /T /F 2>$null | Out-Null
+        Invoke-Native -Exe 'taskkill' -Arguments @('/PID', "$($process.Id)", '/T', '/F') | Out-Null
     }
     Start-Sleep -Seconds 1
 
@@ -519,23 +541,25 @@ $stale = @(Get-ChildItem -LiteralPath $distDir -Filter 'Layered-Compact-Data.7z.
 foreach ($f in $stale) { Remove-Item -LiteralPath $f.FullName -Force }
 Push-Location $stagingDir
 try {
-    $out = & $sevenZip a -t7z "-mx=$Level" "-v${maxBytes}b" $archiveBase 'app' -bso0 -bsp0 2>&1
-    if ($LASTEXITCODE -ne 0) { throw ("7z 打包失败（$LASTEXITCODE）：" + ($out -join "`n")) }
+    $packRun = Invoke-Native -Exe $sevenZip -Arguments @('a', '-t7z', "-mx=$Level", "-v${maxBytes}b", $archiveBase, 'app', '-bso0', '-bsp0')
+    if ($packRun.Code -ne 0) { throw ("7z 打包失败（$($packRun.Code)）：" + ($packRun.Output -join "`n")) }
 } finally {
     Pop-Location
 }
 $volumes = @(Get-ChildItem -LiteralPath $distDir -Filter 'Layered-Compact-Data.7z.*' -File | Sort-Object Name)
 if ($volumes.Count -eq 0) { throw '未生成任何数据分卷' }
 $firstVolume = $volumes[0].FullName
-$out = & $sevenZip t $firstVolume -bso0 -bsp0 2>&1
-if ($LASTEXITCODE -ne 0) { throw ("7z t 回读失败（$LASTEXITCODE）：" + ($out -join "`n")) }
+$testRun = Invoke-Native -Exe $sevenZip -Arguments @('t', $firstVolume, '-bso0', '-bsp0')
+$out = $testRun.Output
+if ($testRun.Code -ne 0) { throw ("7z t 回读失败（$($testRun.Code)）：" + ($out -join "`n")) }
 foreach ($v in $volumes) {
     if ($v.Length -gt 1900MB) { throw "分卷 $($v.Name) 超过 1900MB" }
     Write-Host ("    · {0} {1}" -f $v.Name, (Format-Size $v.Length))
 }
 Write-Host '    · 7z t 回读通过'
-$cacheList = & $sevenZip l $firstVolume -bso0 -bsp0 2>&1
-if ($LASTEXITCODE -ne 0) { throw "7z l 失败（$LASTEXITCODE）" }
+$listRun = Invoke-Native -Exe $sevenZip -Arguments @('l', $firstVolume, '-bso0', '-bsp0')
+$cacheList = $listRun.Output
+if ($listRun.Code -ne 0) { throw "7z l 失败（$($listRun.Code)）" }
 $cacheHits = @($cacheList | Select-String -Pattern '__pycache__|\.pyc$|\.server_port$')
 if ($cacheHits.Count -gt 0) { throw "数据卷含字节码缓存/运行态端口文件 $($cacheHits.Count) 项，拒绝出包" }
 Write-Host '    · 数据卷无 __pycache__/*.pyc/.server_port'
@@ -558,20 +582,23 @@ if ($SkipInstaller) {
     if (-not (Test-Path -LiteralPath $nsi)) { throw "缺少 $nsi" }
 
     $estimatedKb = [int]($stagingStats.Bytes / 1024)
-    $out = & $makensis `
-        "/DAPP_VERSION=$Version" `
-        "/DSRC_DIR=$stagingDir" `
-        "/DOUT_DIR=$distDir" `
-        "/DSRC_DATA_DIR=$distDir" `
-        "/DVOLUME_COUNT=$($volumes.Count)" `
-        "/DSRC_SHELL=$stagedShell" `
-        "/DSRC_7ZA=$sevenZipStandalone" `
-        "/DAPP_ICON=$icon" `
-        "/DESTIMATED_SIZE_KB=$estimatedKb" `
-        "/DPYVENV_VERSION=$pythonVersion" `
-        $nsi 2>&1
+    $nsisArgs = @(
+        "/DAPP_VERSION=$Version",
+        "/DSRC_DIR=$stagingDir",
+        "/DOUT_DIR=$distDir",
+        "/DSRC_DATA_DIR=$distDir",
+        "/DVOLUME_COUNT=$($volumes.Count)",
+        "/DSRC_SHELL=$stagedShell",
+        "/DSRC_7ZA=$sevenZipStandalone",
+        "/DAPP_ICON=$icon",
+        "/DESTIMATED_SIZE_KB=$estimatedKb",
+        "/DPYVENV_VERSION=$pythonVersion",
+        $nsi
+    )
+    $nsisRun = Invoke-Native -Exe $makensis -Arguments $nsisArgs
+    $out = $nsisRun.Output
     $out | Tee-Object -FilePath (Join-Path $logDir 'makensis.log') | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw ("makensis 失败（$LASTEXITCODE），日志：$logDir\makensis.log`n" + (($out | Select-Object -Last 15) -join "`n")) }
+    if ($nsisRun.Code -ne 0) { throw ("makensis 失败（$($nsisRun.Code)），日志：$logDir\makensis.log`n" + (($out | Select-Object -Last 15) -join "`n")) }
     if (-not (Test-Path -LiteralPath $setupExe)) { throw "未生成安装器：$setupExe" }
     $setupVersion = (Get-Item -LiteralPath $setupExe).VersionInfo.ProductVersion
     if ($setupVersion -ne $Version) { throw "安装器 ProductVersion=$setupVersion != $Version" }
@@ -595,7 +622,9 @@ foreach ($file in $artifacts) {
 }
 # Git Bash `sha256sum -c` 要求 LF 行尾
 [System.IO.File]::WriteAllText((Join-Path $distDir 'SHA256SUMS'), (($sumLines -join "`n") + "`n"), [System.Text.Encoding]::ASCII)
-$upload | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $distDir 'upload-list.json') -Encoding utf8
+# 显式无 BOM 写入（Windows PowerShell 5.1 的 Set-Content -Encoding utf8 会写 BOM，pwsh 7 不写）。
+$uploadJson = ($upload | ConvertTo-Json -Depth 4)
+[System.IO.File]::WriteAllText((Join-Path $distDir 'upload-list.json'), ($uploadJson + "`n"), (New-Object System.Text.UTF8Encoding($false)))
 $upload | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 
 if (-not $KeepStaging) { Write-Host '    · staging 保留在 D 盘审计（可用 -KeepStaging 显式声明）' }

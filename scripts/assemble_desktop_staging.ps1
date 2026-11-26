@@ -39,19 +39,36 @@ function Format-Size([long]$Bytes) {
     if ($Bytes -ge 1MB) { return ('{0:N1} MB' -f ($Bytes / 1MB)) }
     return ('{0:N0} KB' -f ($Bytes / 1KB))
 }
+function Invoke-Native {
+    # Windows PowerShell 5.1 会把原生命令的 stderr（重定向 2>&1 或 2>$null 时）升级为终止错误，
+    # 即使 $ErrorActionPreference='Stop'。局部降级为 Continue，成败由 $LASTEXITCODE 判定。
+    param(
+        [Parameter(Mandatory = $true)][string]$Exe,
+        [string[]]$Arguments = @()
+    )
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $Exe @Arguments 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    return [pscustomobject]@{ Code = $code; Output = @($output) }
+}
 function Remove-TreeFast([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return }
     $full = (Resolve-Path -LiteralPath $Path).Path
     if ($full.Length -lt 12) { throw "拒绝删除可疑路径：$full" }
-    & cmd /c "rmdir /s /q `"$full`"" 2>$null | Out-Null
+    Invoke-Native -Exe 'cmd' -Arguments @('/c', "rmdir /s /q `"$full`"") | Out-Null
 }
 function Copy-TreeBulk([string]$Source, [string]$Dest, [string[]]$ExcludeDirs = @()) {
     if (-not (Test-Path -LiteralPath $Source)) { throw "源不存在：$Source" }
     New-Item -ItemType Directory -Path $Dest -Force | Out-Null
     $roboArgs = @($Source, $Dest, '/E', '/XJ', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1')
     if ($ExcludeDirs.Count -gt 0) { $roboArgs += '/XD'; $roboArgs += $ExcludeDirs }
-    $out = & robocopy @roboArgs 2>&1
-    if ($LASTEXITCODE -ge 8) { throw "robocopy 失败（$LASTEXITCODE）：$($out | Select-Object -Last 5)" }
+    $r = Invoke-Native -Exe 'robocopy' -Arguments $roboArgs
+    if ($r.Code -ge 8) { throw "robocopy 失败（$($r.Code)）：$($r.Output | Select-Object -Last 5)" }
 }
 function Get-TreeStats([string]$Path) {
     $files = @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue)
@@ -189,8 +206,9 @@ if ($SkipRuntime) {
     Copy-TreeBulk (Join-Path $RuntimeDir 'ext-venv') (Join-Path $extDest '.venv')
 
     if (-not $PythonVersion) {
-        $probe = & (Join-Path $appDir 'runtime\python.exe') -B -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "runtime 基座无法执行：$probe" }
+        $probeRun = Invoke-Native -Exe (Join-Path $appDir 'runtime\python.exe') -Arguments @('-B', '-c', "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')")
+        $probe = $probeRun.Output
+        if ($probeRun.Code -ne 0) { throw "runtime 基座无法执行：$probe" }
         $PythonVersion = ($probe | Select-Object -Last 1).Trim()
     }
 
@@ -209,13 +227,15 @@ if ($SkipRuntime) {
 
     $env:PYTHONDONTWRITEBYTECODE = '1'
     $mainPy = Join-Path $appDir '.venv\Scripts\python.exe'
-    $probe = & $mainPy -B -c "import fastapi, uvicorn, psd_tools, yaml; print('main_venv_ok', psd_tools.__version__)" 2>&1
-    if ($LASTEXITCODE -ne 0) { throw ("主应用 venv 冒烟失败：" + ($probe -join "`n")) }
+    $probeRun = Invoke-Native -Exe $mainPy -Arguments @('-B', '-c', "import fastapi, uvicorn, psd_tools, yaml; print('main_venv_ok', psd_tools.__version__)")
+    $probe = $probeRun.Output
+    if ($probeRun.Code -ne 0) { throw ("主应用 venv 冒烟失败：" + ($probe -join "`n")) }
     Write-Host "    · $probe"
 
     $extPy = Join-Path $extDest '.venv\Scripts\python.exe'
-    $probe = & $extPy -B -c "import torch, torchvision, diffusers, transformers; print('ext_venv_ok', torch.__version__, torch.cuda.is_available())" 2>&1
-    if ($LASTEXITCODE -ne 0) { throw ("See-Through venv 冒烟失败：" + ($probe -join "`n")) }
+    $probeRun = Invoke-Native -Exe $extPy -Arguments @('-B', '-c', "import torch, torchvision, diffusers, transformers; print('ext_venv_ok', torch.__version__, torch.cuda.is_available())")
+    $probe = $probeRun.Output
+    if ($probeRun.Code -ne 0) { throw ("See-Through venv 冒烟失败：" + ($probe -join "`n")) }
     Write-Host "    · $probe（CUDA 可用性以目标机驱动为准）"
     Remove-Item Env:PYTHONDONTWRITEBYTECODE -ErrorAction SilentlyContinue
 
@@ -336,7 +356,9 @@ $manifest = [pscustomobject]@{
     venv_policy    = '.venv 与 external\see-through\.venv 随包；pyvenv.cfg home 指向 app\runtime，安装期由 NSIS 重写为安装目录绝对路径'
     weights_policy = 'models/seethrough 仅空目录 + MODEL_SETUP_GUIDE.md；LayerDiff 3D(9.5GB)/Marigold(3.1GB)/SAM/NF4 均不入包'
 }
-$manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $StagingDir 'staging-manifest.json') -Encoding utf8
+# 显式无 BOM 写入：`Set-Content -Encoding utf8` 在 Windows PowerShell 5.1 会写 BOM，pwsh 7 不写。
+$manifestJson = ($manifest | ConvertTo-Json -Depth 5)
+[System.IO.File]::WriteAllText((Join-Path $StagingDir 'staging-manifest.json'), ($manifestJson + "`n"), (New-Object System.Text.UTF8Encoding($false)))
 
 Write-Host ''
 Write-Host '[完成] staging 已组装（数据卷只打包 app/）' -ForegroundColor Green

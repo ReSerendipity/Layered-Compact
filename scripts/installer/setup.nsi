@@ -322,6 +322,9 @@ Section "Uninstall"
   RMDir "$INSTDIR\app\models\seethrough\layerdiff3d_nf4"
   RMDir "$INSTDIR\app\models\seethrough\marigold_nf4"
   RMDir "$INSTDIR\app\models\seethrough"
+  ; 放置指南属程序文档而非用户数据：先删它，未放权重的机器才能真正回收空安装目录；
+  ; 有权重时上层子目录非空，安装目录仍保留（权重绝不被静默删除）。
+  Delete "$INSTDIR\app\models\MODEL_SETUP_GUIDE.md"
   RMDir "$INSTDIR\app\models"
   RMDir "$INSTDIR\app"
   Delete "$INSTDIR\${APP_EXE}"

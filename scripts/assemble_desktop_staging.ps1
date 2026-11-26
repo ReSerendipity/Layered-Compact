@@ -92,7 +92,7 @@ if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 
 if (-not $Version) {
-    $yaml = Get-Content -LiteralPath (Join-Path $Root 'config\models.yaml') -Raw
+    $yaml = Get-Content -LiteralPath (Join-Path $Root 'config\models.yaml') -Raw -Encoding UTF8
     $match = [regex]::Match($yaml, '(?m)^\s{2}version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$')
     if (-not $match.Success) { throw '无法从 config/models.yaml 解析 project.version' }
     $Version = $match.Groups[1].Value
@@ -150,12 +150,12 @@ if (-not (Test-Path -LiteralPath $launch)) { throw 'staging 缺少 scripts/deskt
 
 # ------------------------------------------------------- 版本一致性 ----
 Write-Step '[校验] 主仓版本一致性'
-$stagedYaml = Get-Content -LiteralPath (Join-Path $appDir 'config\models.yaml') -Raw
+$stagedYaml = Get-Content -LiteralPath (Join-Path $appDir 'config\models.yaml') -Raw -Encoding UTF8
 $match = [regex]::Match($stagedYaml, '(?m)^\s{2}version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$')
 if (-not $match.Success -or $match.Groups[1].Value -ne $Version) {
     throw "staging config/models.yaml project.version 与 $Version 不一致"
 }
-$configPy = Get-Content -LiteralPath (Join-Path $appDir 'app\config.py') -Raw
+$configPy = Get-Content -LiteralPath (Join-Path $appDir 'app\config.py') -Raw -Encoding UTF8
 $match = [regex]::Match($configPy, '(?m)^APP_VERSION\s*=\s*"([^"]+)"')
 if (-not $match.Success -or $match.Groups[1].Value -ne $Version) {
     throw "staging app/config.py APP_VERSION 与 $Version 不一致"

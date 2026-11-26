@@ -134,7 +134,7 @@ if (-not $ExtVenvDir) { $ExtVenvDir = Join-Path $Root 'external\see-through\.ven
 if (-not $BasePython) {
     $cfg = Join-Path $VenvDir 'pyvenv.cfg'
     if (-not (Test-Path -LiteralPath $cfg)) { throw "找不到 pyvenv.cfg：$cfg" }
-    $line = (Get-Content -LiteralPath $cfg | Where-Object { $_ -match '^home\s*=' } | Select-Object -First 1)
+    $line = (Get-Content -LiteralPath $cfg -Encoding UTF8 | Where-Object { $_ -match '^home\s*=' } | Select-Object -First 1)
     if (-not $line) { throw 'pyvenv.cfg 缺少 home 行' }
     $BasePython = ($line -split '=', 2)[1].Trim()
 }
@@ -146,7 +146,7 @@ foreach ($venv in @($VenvDir, $ExtVenvDir)) {
 if (-not $SystemSitePackages) { $SystemSitePackages = Join-Path $BasePython 'Lib\site-packages' }
 
 if (-not $Version) {
-    $yaml = Get-Content -LiteralPath (Join-Path $Root 'config\models.yaml') -Raw
+    $yaml = Get-Content -LiteralPath (Join-Path $Root 'config\models.yaml') -Raw -Encoding UTF8
     $match = [regex]::Match($yaml, '(?m)^\s{2}version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$')
     if (-not $match.Success) { throw '无法从 config/models.yaml 解析 project.version' }
     $Version = $match.Groups[1].Value
@@ -184,17 +184,17 @@ Write-Host '=============================================='
 # ------------------------------------------------------- 版本一致性 ----
 Write-Step '[门禁] 版本与主仓一致（config/models.yaml / app/config.py / 壳三件套）'
 $yamlVersion = [regex]::Match(
-    (Get-Content -LiteralPath (Join-Path $Root 'config\models.yaml') -Raw),
+    (Get-Content -LiteralPath (Join-Path $Root 'config\models.yaml') -Raw -Encoding UTF8),
     '(?m)^\s{2}version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$'
 ).Groups[1].Value
 $pyVersion = [regex]::Match(
-    (Get-Content -LiteralPath (Join-Path $Root 'app\config.py') -Raw),
+    (Get-Content -LiteralPath (Join-Path $Root 'app\config.py') -Raw -Encoding UTF8),
     '(?m)^APP_VERSION\s*=\s*"([^"]+)"'
 ).Groups[1].Value
-$pkgVersion = (Get-Content -LiteralPath (Join-Path $Root 'desktop\package.json') -Raw | ConvertFrom-Json).version
-$confVersion = (Get-Content -LiteralPath (Join-Path $Root 'desktop\src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json).version
+$pkgVersion = (Get-Content -LiteralPath (Join-Path $Root 'desktop\package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
+$confVersion = (Get-Content -LiteralPath (Join-Path $Root 'desktop\src-tauri\tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
 $cargoVersion = [regex]::Match(
-    (Get-Content -LiteralPath (Join-Path $Root 'desktop\src-tauri\Cargo.toml') -Raw),
+    (Get-Content -LiteralPath (Join-Path $Root 'desktop\src-tauri\Cargo.toml') -Raw -Encoding UTF8),
     '(?m)^version\s*=\s*"([^"]+)"'
 ).Groups[1].Value
 foreach ($v in @($yamlVersion, $pyVersion, $pkgVersion, $confVersion, $cargoVersion)) {
@@ -208,7 +208,7 @@ Write-Host "    · config/models.yaml / app/config.py / package.json / tauri.con
 $runtimeMarker = Join-Path $runtimeDir 'runtime-prepared.json'
 if ($ReuseRuntime -and (Test-Path -LiteralPath $runtimeMarker)) {
     Write-Step '[准备] 复用已制备 runtime/venv'
-    $info = Get-Content -LiteralPath $runtimeMarker -Raw | ConvertFrom-Json
+    $info = Get-Content -LiteralPath $runtimeMarker -Raw -Encoding UTF8 | ConvertFrom-Json
     Write-Host ("    · base {0}，主 venv {1}，See-Through venv {2}（{3}）" -f $info.base_bytes, $info.main_venv_bytes, $info.ext_venv_bytes, $info.prepared_utc)
 } else {
     $extSite = Join-Path $runtimeDir 'ext-venv\Lib\site-packages'
@@ -449,7 +449,7 @@ if ($SkipSmoke) {
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 500
         if (Test-Path -LiteralPath $shellLog) {
-            $readyLine = (Get-Content -LiteralPath $shellLog -Raw -ErrorAction SilentlyContinue |
+            $readyLine = (Get-Content -LiteralPath $shellLog -Raw -Encoding UTF8 -ErrorAction SilentlyContinue |
                 Select-String -Pattern 'Python 服务就绪，端口=(\d+)' | Select-Object -First 1)
             if ($readyLine) { break }
         }
@@ -482,7 +482,7 @@ if ($SkipSmoke) {
     $pythonLog = Get-ChildItem -LiteralPath (Join-Path $smokeDir 'logs') -Filter 'desktop_python_*.log' |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $pythonLog) { throw '未生成 desktop_python_*.log' }
-    $anchor = Select-String -LiteralPath $pythonLog.FullName -Pattern '监听端口: (\d+)' | Select-Object -First 1
+    $anchor = Select-String -LiteralPath $pythonLog.FullName -Pattern '监听端口: (\d+)' -Encoding UTF8 | Select-Object -First 1
     if (-not $anchor -or [int]$anchor.Matches[0].Groups[1].Value -ne $port) {
         throw "端口日志锚点不一致：shell=$port，python日志=$($anchor.Line)"
     }
@@ -503,7 +503,7 @@ if ($SkipSmoke) {
     $orphans = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -like "*$stagingDir*desktop_launch.py*" })
     if ($orphans.Count -gt 0) { throw "退出后仍有 $($orphans.Count) 个孤儿 python 进程" }
-    $exitLog = Select-String -LiteralPath $shellLog -Pattern 'Python 进程树已停止|Layered-Compact 壳已退出' -ErrorAction SilentlyContinue
+    $exitLog = Select-String -LiteralPath $shellLog -Pattern 'Python 进程树已停止|Layered-Compact 壳已退出' -Encoding UTF8 -ErrorAction SilentlyContinue
     if (-not $exitLog) { Write-Warning '壳日志未出现退出清理锚点（可能被强制终止）' }
     Write-Host '    · 退出后无孤儿 python 进程'
     Remove-Item Env:LAYERED_LOG_DIR, Env:LAYERED_WORKSPACE, Env:LAYERED_STARTUP_TIMEOUT_SECS, Env:PYTHONDONTWRITEBYTECODE -ErrorAction SilentlyContinue

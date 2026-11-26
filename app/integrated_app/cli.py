@@ -1,33 +1,41 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 ReSerendipity
 # SPDX-License-Identifier: Apache-2.0
-"""Layered-Compact 统一命令行入口（S1 骨架，S2 扩展全功能）。
+"""Layered-Compact 统一命令行入口。
 
-用法（S2 完整实现后）:
+用法:
     layered --help
     layered models list --json
     layered system status --json
-    layered layers run -i photo.png --json
+    layered layers run -i photo.png --json          # 单条拆层（DEMO）
+    layered layers run -i photo.png --mode seethrough -o results/ --json
+    layered export run -i photo.png --format psd --json
+    layered batch run -i dir/ --json
+    layered serve --host 127.0.0.1 --port 8765
+    layered --json models list                        # --json 任意位置生效
 
-设计契约：
+设计（详见 docs/ADR-CLI.md）：
 - Result 信封 + Human/JSON 双输出 + 语义退出码，供人 / AI agent 自动化调用；
-- ``--json`` 全局开关预提取，任意位置生效（含子命令之后）；
-- 脚本直跑无包上下文时 sys.path 兜底 + 绝对导入；
-- ``sys.exit(main())`` 保证退出码传到 shell。
+- 默认直调 service layer；--server 指定常驻服务时五类动作走 HTTP（S3）；
+- ``--json`` 做 argv 预提取，任意位置生效；stdout 只承载结果，日志走 stderr；
+- 脚本直跑无包上下文时 sys.path 兜底 + 绝对导入；``sys.exit(main())`` 保证退出码。
 """
 
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
 
 # 脚本直跑无包上下文时兜底：把项目根注入 sys.path。
-# 安装态：本文件在 <root>/app/integrated_app/cli.py，上溯两级即 <root>。
+# 安装态：本文件在 <root>/app/integrated_app/cli.py，上溯三级即 <root> 的父？
+# <root>/app/integrated_app/cli.py → dirname×1=integrated_app, ×2=app, ×3=<root>。
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
+from app.errors import AppError  # noqa: E402
 from app.integrated_app.cli_output import (  # noqa: E402
     EXIT_USAGE_ERROR,
     Result,
@@ -37,6 +45,26 @@ from app.integrated_app.cli_output import (  # noqa: E402
 )
 
 APP_VERSION = "0.1.0"
+_LOG = logging.getLogger("layered.cli")
+
+
+def _add_job_params(parser: argparse.ArgumentParser) -> None:
+    """五类动作共享的任务参数（提交路径）。"""
+    parser.add_argument("-i", "--input", required=True, help="输入图片文件（PNG/JPEG）")
+    parser.add_argument("-r", "--reference", default=None, help="可选参考图")
+    parser.add_argument("--mode", choices=["demo", "seethrough"], default="demo", help="引擎模式（默认 demo）")
+    parser.add_argument("-o", "--output-dir", default=None, help="产物目录（默认 results/<job_id>/）")
+    parser.add_argument("--resolution", type=int, default=1280, choices=[512, 768, 1024, 1280])
+    parser.add_argument("--steps", type=int, default=30)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--low-vram-mode", choices=["bf16", "group_offload", "nf4", "blockswap"], default="bf16")
+    parser.add_argument("--group-offload", action="store_true")
+    parser.add_argument("--depth-resolution", type=int, default=768, choices=[640, 720, 768])
+    parser.add_argument("--no-tblr", action="store_true", help="关闭 TBLR 左右细分（跳过 LaMa 依赖）")
+    parser.add_argument("--tag-preset", choices=["v3-23", "v2-19"], default="v3-23")
+    parser.add_argument("--timeout", type=int, default=900, help="任务超时秒数")
+    parser.add_argument("--server", default=None, help="复用常驻服务地址（如 http://127.0.0.1:8765）")
+    parser.add_argument("--no-remote", action="store_true", help="强制直调，忽略服务发现")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -46,18 +74,229 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"layered {APP_VERSION}")
     sub = parser.add_subparsers(dest="command", required=True)
-    # S2 注册全部子命令族；S1 先占位以便 --help exit 0。
-    sub.add_parser("models", help="模型盘点（S2 实现）")
-    sub.add_parser("system", help="环境状态（S2 实现）")
+
+    # ---- 五类动作 ----
+    p_layers = sub.add_parser("layers", help="图层拆分与编辑")
+    layers_sub = p_layers.add_subparsers(dest="action", required=True)
+    pl_run = layers_sub.add_parser("run", help="提交拆层任务并列出图层")
+    _add_job_params(pl_run)
+    layers_sub.add_parser("list", help="列出任务图层（需 --server）").add_argument("job_id")
+    layers_sub.add_parser("show", help="查看单个图层（需 --server）").add_argument("layer_id")
+
+    p_composite = sub.add_parser("composite", help="合成 PNG")
+    comp_sub = p_composite.add_subparsers(dest="action", required=True)
+    pc_run = comp_sub.add_parser("export", help="提交任务并导出合成 PNG")
+    _add_job_params(pc_run)
+    pc_run.add_argument("--include-hidden", action="store_true", help="包含隐藏图层")
+
+    p_depth = sub.add_parser("depth", help="深度预览")
+    depth_sub = p_depth.add_subparsers(dest="action", required=True)
+    pd_run = depth_sub.add_parser("export", help="提交任务并导出深度预览")
+    _add_job_params(pd_run)
+
+    p_export = sub.add_parser("export", help="导出 PNG / PSD")
+    export_sub = p_export.add_subparsers(dest="action", required=True)
+    pe_run = export_sub.add_parser("run", help="提交任务并导出产物")
+    _add_job_params(pe_run)
+    pe_run.add_argument("--format", choices=["png", "psd"], default="png")
+
+    p_artifacts = sub.add_parser("artifacts", help="产物查询")
+    art_sub = p_artifacts.add_subparsers(dest="action", required=True)
+    pa_run = art_sub.add_parser("run", help="提交任务并列出产物")
+    _add_job_params(pa_run)
+    art_sub.add_parser("list", help="列出任务产物（需 --server）").add_argument("job_id")
+    art_sub.add_parser("get", help="下载产物（需 --server）").add_argument("artifact_id")
+
+    # ---- 任务 ----
+    p_jobs = sub.add_parser("jobs", help="任务管理")
+    jobs_sub = p_jobs.add_subparsers(dest="action", required=True)
+    pj_submit = jobs_sub.add_parser("submit", help="提交任务")
+    _add_job_params(pj_submit)
+    jobs_sub.add_parser("list", help="列出任务（需 --server）")
+    jobs_sub.add_parser("show", help="查看任务（需 --server）").add_argument("job_id")
+    jobs_sub.add_parser("cancel", help="取消任务（需 --server）").add_argument("job_id")
+
+    # ---- 数据类 ----
+    p_models = sub.add_parser("models", help="模型盘点")
+    models_sub = p_models.add_subparsers(dest="action", required=True)
+    models_sub.add_parser("list", help="列出模型与权重状态")
+    models_sub.add_parser("show", help="查看模型详情").add_argument("model_id")
+    models_sub.add_parser("presets", help="列出显存预设")
+
+    p_model = sub.add_parser("model", help="模型加载/卸载")
+    model_sub = p_model.add_subparsers(dest="action", required=True)
+    model_sub.add_parser("load", help="预检并加载模型").add_argument("model_id")
+    model_sub.add_parser("unload", help="释放进程内缓存")
+
+    sub.add_parser("engines", help="列出引擎与状态")
+    p_download = sub.add_parser("download", help="权重下载地址与本地状态")
+    p_download.add_subparsers(dest="action", required=True).add_parser("list", help="列出权重（不代下载）")
+
+    # ---- batch ----
+    p_batch = sub.add_parser("batch", help="批量处理")
+    batch_sub = p_batch.add_subparsers(dest="action", required=True)
+    pb_run = batch_sub.add_parser("run", help="串行批量处理")
+    pb_run.add_argument("-i", "--input", required=True, help="输入目录")
+    pb_run.add_argument("-o", "--output-dir", default=None)
+    pb_run.add_argument("--mode", choices=["demo", "seethrough"], default="demo")
+    pb_run.add_argument("--pattern", default="*", help="文件 glob 模式")
+    pb_run.add_argument("--resume", action="store_true", help="跳过已有产物的输入")
+    pb_run.add_argument("--server", default=None)
+    pb_run.add_argument("--no-remote", action="store_true")
+
+    # ---- 运维 ----
+    p_serve = sub.add_parser("serve", help="独立拉起 FastAPI 服务")
+    p_serve.add_argument("--host", default="127.0.0.1")
+    p_serve.add_argument("--port", type=int, default=8765)
+
+    p_system = sub.add_parser("system", help="环境状态")
+    system_sub = p_system.add_subparsers(dest="action", required=True)
+    system_sub.add_parser("status", help="GPU / 权重 / 配置摘要")
+    system_sub.add_parser("health", help="健康端点摘要")
+    system_sub.add_parser("gpu", help="GPU 状态")
+    system_sub.add_parser("config", help="配置摘要（递归脱敏）")
+
     return parser
 
 
+def _job_kwargs(args: argparse.Namespace) -> dict:
+    return {
+        "reference": args.reference,
+        "mode": args.mode,
+        "output_dir": args.output_dir,
+        "resolution": args.resolution,
+        "steps": args.steps,
+        "seed": args.seed,
+        "low_vram_mode": args.low_vram_mode,
+        "group_offload": args.group_offload,
+        "depth_resolution": args.depth_resolution,
+        "tblr_split": not args.no_tblr,
+        "tag_preset": args.tag_preset,
+        "timeout_s": args.timeout,
+    }
+
+
+def _configure_logging(verbose: bool) -> None:
+    """CLI logging：日志一律 stderr，不污染 stdout 的 JSON 结果。"""
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
+    _LOG.handlers.clear()
+    _LOG.addHandler(handler)
+    _LOG.setLevel(logging.DEBUG if verbose else logging.WARNING)
+
+
+def _dispatch(cmd: str, action: str | None, args: argparse.Namespace, as_json: bool) -> int:
+    from app.integrated_app import cli_service as svc
+
+    # 五类动作（提交路径）
+    if cmd in ("layers", "composite", "depth", "export", "artifacts", "jobs"):
+        if action in ("run", "export", "submit") or (cmd == "artifacts" and action == "run"):
+            kwargs = _job_kwargs(args)
+            progress = None if as_json else lambda stage, ratio: print(f"[{stage}] {ratio * 100:.0f}%", file=sys.stderr)
+            if cmd == "layers" and action == "run":
+                data = svc.layers_run(args.input, progress_cb=progress, **kwargs)
+            elif cmd == "composite":
+                data = svc.composite_run(args.input, include_hidden=getattr(args, "include_hidden", False), progress_cb=progress, **kwargs)
+            elif cmd == "depth":
+                data = svc.depth_run(args.input, progress_cb=progress, **kwargs)
+            elif cmd == "export":
+                data = svc.export_run(args.input, fmt=getattr(args, "format", "png"), progress_cb=progress, **kwargs)
+            elif cmd == "artifacts":
+                data = svc.artifacts_run(args.input, progress_cb=progress, **kwargs)
+            else:
+                submitted = svc.jobs_submit(args.input, wait=True, progress_cb=progress, **kwargs)
+                data = {
+                    "job": submitted["job"],
+                    "mode": submitted["mode"],
+                    "data": {"export": submitted.get("export")},
+                }
+            return emit(Result.success(data, command=f"{cmd} {action}"), as_json)
+
+        # 查询/取消（直调无跨进程状态 → 明确 NOT_READY，S3 接 HTTP）
+        if cmd == "jobs" and action == "list":
+            return emit(Result.success(svc.jobs_list(), command="jobs list"), as_json)
+        if cmd == "layers" and action == "list":
+            return emit(Result.failure("图层查询需 --server 复用常驻服务（S3）", "NOT_READY", command="layers list"), as_json)
+        if cmd == "layers" and action == "show":
+            return emit(Result.failure("图层查询需 --server 复用常驻服务（S3）", "NOT_READY", command="layers show"), as_json)
+        if cmd == "artifacts" and action == "list":
+            return emit(Result.failure("产物查询需 --server 复用常驻服务（S3）", "NOT_READY", command="artifacts list"), as_json)
+        if cmd == "artifacts" and action == "get":
+            return emit(Result.failure("产物下载需 --server 复用常驻服务（S3）", "NOT_READY", command="artifacts get"), as_json)
+        if cmd == "jobs" and action in ("show", "cancel"):
+            return emit(Result.failure("任务查询/取消需 --server 复用常驻服务（S3）", "NOT_READY", command=f"jobs {action}"), as_json)
+
+    if cmd == "models":
+        if action == "list":
+            return emit(Result.success(svc.models_list(), command="models list"), as_json)
+        if action == "show":
+            return emit(Result.success(svc.models_show(args.model_id), command="models show"), as_json)
+        if action == "presets":
+            return emit(Result.success(svc.presets(), command="models presets"), as_json)
+
+    if cmd == "model":
+        if action == "load":
+            return emit(Result.success(svc.model_load(args.model_id), command="model load"), as_json)
+        if action == "unload":
+            return emit(Result.success(svc.model_unload(), command="model unload"), as_json)
+
+    if cmd == "engines":
+        return emit(Result.success(svc.engines(), command="engines"), as_json)
+
+    if cmd == "download" and action == "list":
+        return emit(Result.success(svc.download_list(), command="download list"), as_json)
+
+    if cmd == "batch":
+        if action == "run":
+            from pathlib import Path
+
+            source = Path(args.input).expanduser()
+            if not source.is_dir():
+                raise ValueError(f"--batch 要求输入是目录: {source}")
+            names = sorted(p for p in source.glob(args.pattern) if p.suffix.lower() in svc.IMAGE_EXTENSIONS)
+            inputs = [str(p) for p in names]
+            if args.resume:
+                out_root = Path(args.output_dir).expanduser() if args.output_dir else svc.RESULTS_DIR
+                inputs = [p for p in inputs if not any(out_root.rglob(f"*{Path(p).stem}*"))]
+            if not inputs:
+                return emit(Result.success({"succeeded": 0, "failed": 0, "results": [], "failures": [], "note": "无待处理输入"}, command="batch run"), as_json)
+            data = svc.batch_run(inputs, mode=args.mode, output_dir=args.output_dir)
+            return emit(Result.success(data, command="batch run"), as_json)
+
+    if cmd == "serve":
+        from app.integrated_app.cli_service import system_health  # noqa: F401
+
+        _LOG.info("拉起服务 %s:%s", args.host, args.port)
+        if as_json:
+            return emit(Result.failure("serve 不支持 --json（长驻进程）", "USAGE_ERROR", command="serve"), as_json)
+        import uvicorn
+
+        uvicorn.run("app.main:app", host=args.host, port=args.port, log_level="info")
+        return 0
+
+    if cmd == "system":
+        if action == "status":
+            data = svc.system_status()
+        elif action == "health":
+            data = svc.system_health()
+        elif action == "gpu":
+            data = svc.system_status()["gpu"]
+        elif action == "config":
+            data = svc.system_config()
+        else:
+            data = {}
+        return emit(Result.success(data, command=f"system {action}"), as_json)
+
+    raise ValueError(f"未知命令: {cmd} {action or ''}")
+
+
 def main(argv: list[str] | None = None) -> int:
-    """入口：管理 JSON 模式的 stdout 隔离生命周期。"""
+    """入口：管理 JSON 模式的 stdout 隔离生命周期，委托给 _main_impl。"""
     raw = list(sys.argv[1:] if argv is None else argv)
     as_json = "--json" in raw
     if as_json:
         raw = [a for a in raw if a != "--json"]
+        # 必须在导入引擎依赖之前：隔离 import 期的 stdout 污染。
         begin_json_mode()
     try:
         return _main_impl(raw, as_json)
@@ -67,23 +306,26 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main_impl(raw: list[str], as_json: bool) -> int:
+    _configure_logging(False)
     parser = build_parser()
     try:
         args = parser.parse_args(raw)
     except SystemExit as exc:
         return EXIT_USAGE_ERROR if exc.code else 0
 
-    if args.command in ("models", "system"):
-        return emit(
-            Result.failure(
-                f"子命令 {args.command} 将在 S2 全功能扩展中交付",
-                "NOT_READY",
-                command=args.command,
-            ),
-            as_json,
-        )
-    parser.print_help()
-    return EXIT_USAGE_ERROR
+    cmd = args.command
+    action = getattr(args, "action", None)
+    try:
+        return _dispatch(cmd, action, args, as_json)
+    except AppError as exc:
+        return emit(Result.failure(exc.message, exc.code, command=f"{cmd} {action or ''}".strip()), as_json)
+    except ValueError as exc:
+        return emit(Result.failure(str(exc), "USAGE_ERROR", command=cmd), as_json)
+    except FileNotFoundError as exc:
+        return emit(Result.failure(str(exc), "NOT_READY", command=cmd), as_json)
+    except Exception as exc:  # noqa: BLE001
+        _LOG.exception("命令执行失败")
+        return emit(Result.failure(f"{type(exc).__name__}: {exc}", "BUSINESS_ERROR", command=cmd), as_json)
 
 
 if __name__ == "__main__":

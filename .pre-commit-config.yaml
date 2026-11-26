@@ -1,0 +1,18 @@
+# 最小质量门禁：ruff + mypy（language: system，用项目 .venv 的 python）。
+# 提交前确保：PATH="<项目>/.venv/Scripts:$PATH" git commit
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff check
+        entry: python -m ruff check --fix
+        language: system
+        types: [python]
+        pass_filenames: true
+      - id: mypy
+        name: mypy (CLI 模块)
+        entry: python -m mypy
+        language: system
+        types: [python]
+        files: ^app/integrated_app/
+        pass_filenames: false

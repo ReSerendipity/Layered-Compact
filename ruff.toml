@@ -1,0 +1,12 @@
+# 最小 ruff 配置：脚本直跑 sys.path 注入块之后 import 触发 E402，显式忽略。
+line-length = 160
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "I", "W"]
+ignore = [
+    "E402",  # sys.path 兜底注入必须在 import 之前（安装包无包上下文）
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["E501"]

@@ -488,6 +488,11 @@ if ($SkipSmoke) {
 }
 
 # ------------------------------------------------ 包前缓存零容忍 ----
+# 冒烟直启会在 staging\app 写端口文件（desktop_launch 启动写、正常退出清）；taskkill 收尾等异常路径
+# 会残留，属运行态产物而非 HEAD 源码。打包前清理，避免安装包携带构建机的历史端口号。
+$portFile = Join-Path $stagingDir 'app\.server_port'
+if (Test-Path -LiteralPath $portFile) { Remove-Item -LiteralPath $portFile -Force }
+if (Test-Path -LiteralPath $portFile) { throw 'staging 仍含 .server_port（运行态产物不得入包）' }
 $cacheDirs = @(Get-ChildItem -LiteralPath $stagingDir -Recurse -Directory -Filter '__pycache__' -ErrorAction SilentlyContinue)
 foreach ($d in $cacheDirs) { Remove-Item -LiteralPath $d.FullName -Recurse -Force }
 Get-ChildItem -LiteralPath $stagingDir -Recurse -File -Filter '*.pyc' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -531,9 +536,9 @@ foreach ($v in $volumes) {
 Write-Host '    · 7z t 回读通过'
 $cacheList = & $sevenZip l $firstVolume -bso0 -bsp0 2>&1
 if ($LASTEXITCODE -ne 0) { throw "7z l 失败（$LASTEXITCODE）" }
-$cacheHits = @($cacheList | Select-String -Pattern '__pycache__|\.pyc$')
-if ($cacheHits.Count -gt 0) { throw "数据卷含字节码缓存 $($cacheHits.Count) 项，拒绝出包" }
-Write-Host '    · 数据卷无 __pycache__/*.pyc'
+$cacheHits = @($cacheList | Select-String -Pattern '__pycache__|\.pyc$|\.server_port$')
+if ($cacheHits.Count -gt 0) { throw "数据卷含字节码缓存/运行态端口文件 $($cacheHits.Count) 项，拒绝出包" }
+Write-Host '    · 数据卷无 __pycache__/*.pyc/.server_port'
 
 # ------------------------------------------------------------ NSIS ----
 $setupExe = Join-Path $distDir "Layered-Compact-Setup-v$Version.exe"

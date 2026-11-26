@@ -318,16 +318,35 @@ def jobs_submit(
         if wait:
             terminal = _wait_job(manager, job, progress_cb)
             payload["job"] = terminal.to_dict()
-            if terminal.status == "SUCCEEDED":
-                payload["export"] = export_job(
-                    terminal.id,
-                    fmt="png",
-                    output_dir=output_dir,
-                    manager=manager,
-                )
+            if terminal.status != "SUCCEEDED":
+                _raise_job_error(terminal)
+            payload["export"] = export_job(
+                terminal.id,
+                fmt="png",
+                output_dir=output_dir,
+                manager=manager,
+            )
         return payload
     finally:
         _shutdown(manager)
+
+
+def _raise_job_error(job: Job) -> None:
+    """还原工作线程抛出的 AppError 语义（JobManager 收进 job.error 后丢失类型）。"""
+    err = job.error or {}
+    code = str(err.get("code") or "BUSINESS_ERROR")
+    message = str(err.get("message") or job.message or "任务失败")
+    if code in {"OPTIONAL_CAPABILITY_UNAVAILABLE", "MODEL_NOT_READY", "MODEL_LOAD_FAILED", "DEPTH_UNAVAILABLE"}:
+        from app.errors import CapabilityUnavailable, DepthUnavailable, ModelLoadFailed, ModelNotReady
+
+        mapping = {
+            "OPTIONAL_CAPABILITY_UNAVAILABLE": CapabilityUnavailable,
+            "MODEL_NOT_READY": ModelNotReady,
+            "MODEL_LOAD_FAILED": ModelLoadFailed,
+            "DEPTH_UNAVAILABLE": DepthUnavailable,
+        }
+        raise mapping[code](message, details=err.get("details"))
+    raise AppError(f"任务失败: {job.status} {message}")
 
 
 def _wait_job(manager: JobManager, job: Job, progress_cb: ProgressCb | None, timeout_s: float = 3600) -> Job:
@@ -503,6 +522,31 @@ def _submit_wait_action(
             "tag_preset": str(params.get("tag_preset", "v3-23")),
             "timeout_s": int(params.get("timeout_s", 900)),
         }
+        # S4：可选能力前置校验——在提交前 0 秒拦截，绝不启动必然失败的推理。
+        if mode == "seethrough" and job_params["low_vram_mode"] in ("nf4", "blockswap"):
+            from app.capabilities import capability_map
+
+            key = job_params["low_vram_mode"]
+            cap = capability_map(registry).get(key, {})
+            if not cap.get("available", False):
+                from app.errors import CapabilityUnavailable
+
+                raise CapabilityUnavailable(
+                    f"可选能力未就绪：{cap.get('label', key)}；{cap.get('reason', '')}",
+                    details={"key": key, "missing": cap.get("missing", [])},
+                )
+        if mode == "seethrough" and job_params["tblr_split"]:
+            from app.capabilities import capability_map
+
+            cap = capability_map(registry).get("tblr_split", {})
+            if not cap.get("available", False):
+                from app.errors import CapabilityUnavailable
+
+                raise CapabilityUnavailable(
+                    f"可选能力未就绪：{cap.get('label', 'TBLR')}；{cap.get('reason', '')}",
+                    details={"key": "tblr_split", "missing": cap.get("missing", [])},
+                )
+
         job = manager.submit(
             mode=mode,
             image_path=source,
@@ -513,7 +557,7 @@ def _submit_wait_action(
         )
         terminal = _wait_job(manager, job, progress_cb)
         if terminal.status != "SUCCEEDED":
-            raise AppError(f"任务失败: {terminal.status} {terminal.error or ''}")
+            _raise_job_error(terminal)
         target_dir = Path(output_dir).expanduser().resolve() if output_dir else RESULTS_DIR / terminal.id
         target_dir.mkdir(parents=True, exist_ok=True)
         data = action(terminal, manager, target_dir)

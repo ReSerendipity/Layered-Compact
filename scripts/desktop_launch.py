@@ -36,6 +36,11 @@ def _print_runtime_paths(app_root: Path) -> None:
         print(f"[Layered-Compact] {key}={os.environ.get(key, '(默认 app/models)')}", flush=True)
 
 
+def _port_file(app_root: Path) -> Path:
+    """常驻服务端口文件：纯数字 + 启动写入 / 退出清理，供 CLI 自动发现。"""
+    return app_root / ".server_port"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Layered-Compact 桌面壳后端启动器")
     parser.add_argument("--host", required=True, help="监听地址（壳固定传 127.0.0.1）")
@@ -53,6 +58,13 @@ def main(argv: list[str] | None = None) -> int:
     print(f"监听端口: {args.port}", flush=True)
     _print_runtime_paths(app_root)
 
+    # S3：写入端口文件供 CLI 自动发现（纯数字；退出时清理）。
+    port_file = _port_file(app_root)
+    try:
+        port_file.write_text(str(args.port), encoding="ascii")
+    except OSError as exc:
+        print(f"[Layered-Compact] 警告：端口文件写入失败（{exc}），CLI 需用 --server 显式指定。", file=sys.stderr, flush=True)
+
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print(
             f"[Layered-Compact] 警告：正在监听 {args.host}，服务将对网络可达；桌面壳只会传 127.0.0.1。",
@@ -68,7 +80,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[Layered-Compact] 启动失败：导入依赖异常（{exc}）", file=sys.stderr, flush=True)
         return 2
 
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    try:
+        uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    finally:
+        # 只在内容仍是本次端口时清理，避免误删另一个后来者的端口文件。
+        try:
+            if port_file.read_text(encoding="ascii").strip() == str(args.port):
+                port_file.unlink(missing_ok=True)
+        except OSError:
+            pass
     return 0
 
 

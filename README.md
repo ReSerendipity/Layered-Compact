@@ -208,3 +208,41 @@ PSD 验证使用 `psd-tools` 1.27.0 的 `PSDImage.new(mode="RGBA")`，因为 `mo
 - 单任务单图；没有批量队列、撤销栈、多人协作。
 - 真实推理依赖用户自备官方仓库与独立 Python 环境；本项目的 `/api/system/status` 在未安装 torch 时只返回 `torch 未安装`，不伪造 GPU 信息。
 - PSD 只保证 psd-tools 可 reopen 和结构断言，不保证与 Photoshop 完全一致。
+
+## 11. CLI（人 / AI agent 可调用）
+
+桌面安装器把 `<InstallDir>` 注册到当前用户 PATH，任意目录可敲 `layered`；源码树直跑用项目 venv：
+
+```powershell
+# 数据类（秒级，无需权重）
+.venv\Scripts\python.exe app\integrated_app\cli.py models list --json
+.venv\Scripts\python.exe app\integrated_app\cli.py system status --json
+
+# 五类动作（DEMO 秒级；--mode seethrough 需自备权重/官方环境）
+layered layers run -i photo.png --resolution 512 --json
+layered composite export -i photo.png --json
+layered depth export -i photo.png --json
+layered export run -i photo.png --format psd --json
+layered artifacts run -i photo.png --json
+layered batch run -i photos\ --json
+```
+
+契约：`--json` 任意位置生效（stdout 只有一行 `Result` 信封，日志走 stderr）；退出码 0 成功 /
+1 业务错误 / 2 用法错误 / 3 未就绪；产物落 `results/<job_id>/`。运维子命令：
+`model load|unload`、`engines`、`download list`、`serve`、`system status|health|gpu|config`。
+
+复用常驻服务：`--server http://127.0.0.1:<port>` 或环境变量 `LAYERED_CLI_SERVER`，
+否则自动读项目根 `.server_port`（桌面壳启动时写入）；`--no-remote` 强制直调。
+HTTP 路径只省服务启动、提供 `jobs list/show/cancel` 跨命令共享，**不省每任务 9.5GB/3.1GB 权重加载**（方案 B）。
+
+可选能力缺失时 CLI 在 0 秒拦截、退出码 3 + `OPTIONAL_CAPABILITY_UNAVAILABLE` + 安装指引
+（TBLR 缺 LaMa、NF4 缺 bitsandbytes/预量化权重、SAM 无请求开关仅预检）；
+`--no-tblr` 可绕过 TBLR。Qwen-Image-Layered 仅对比，不接入。
+详见 `docs/ADR-CLI.md`、`reports/cli-real-512-smoke.md`。
+
+## 12. 更新路线
+
+单一完整包路线：官网下载与客户端「检查更新」给同一个 `Layered-Compact-Setup-v<version>.exe`。
+自更新链路：下载完整包 + SHA256 → 应用有序退出 → NSIS `/S` 静默安装 →
+安装器按 `/RELAUNCH` 自动重启应用（第 7 步）；权重走应用内下载管理器，不随包分发，不引入差分/增量双路线。
+验收 workflow 见 `.github/workflows/verify-relaunch.yml`（发版后手动触发）。

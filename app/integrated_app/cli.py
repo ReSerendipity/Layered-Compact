@@ -27,6 +27,7 @@ import argparse
 import logging
 import os
 import sys
+from pathlib import Path
 
 # 脚本直跑无包上下文时兜底：把项目根注入 sys.path。
 # 安装态：本文件在 <root>/app/integrated_app/cli.py，上溯三级即 <root> 的父？
@@ -73,6 +74,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Layered-Compact CLI（本地动漫插画图层拆分与 PSD 导出）",
     )
     parser.add_argument("--version", action="version", version=f"layered {APP_VERSION}")
+    parser.add_argument("--server", default=None, help="复用常驻服务地址（全局）")
+    parser.add_argument("--no-remote", action="store_true", help="强制直调，忽略服务发现（全局）")
     sub = parser.add_subparsers(dest="command", required=True)
 
     # ---- 五类动作 ----
@@ -185,6 +188,17 @@ def _configure_logging(verbose: bool) -> None:
     _LOG.setLevel(logging.DEBUG if verbose else logging.WARNING)
 
 
+def _resolve_remote(args: argparse.Namespace) -> str | None:
+    """S3 服务发现：子命令显式 --server > 全局 --server > 环境 > 端口文件。"""
+    if getattr(args, "no_remote", False):
+        return None
+    from app.integrated_app.cli_remote import available, discover_server
+
+    explicit = getattr(args, "server", None)
+    url = discover_server(explicit)
+    return url if available(url) else None
+
+
 def _dispatch(cmd: str, action: str | None, args: argparse.Namespace, as_json: bool) -> int:
     from app.integrated_app import cli_service as svc
 
@@ -193,36 +207,102 @@ def _dispatch(cmd: str, action: str | None, args: argparse.Namespace, as_json: b
         if action in ("run", "export", "submit") or (cmd == "artifacts" and action == "run"):
             kwargs = _job_kwargs(args)
             progress = None if as_json else lambda stage, ratio: print(f"[{stage}] {ratio * 100:.0f}%", file=sys.stderr)
-            if cmd == "layers" and action == "run":
-                data = svc.layers_run(args.input, progress_cb=progress, **kwargs)
-            elif cmd == "composite":
-                data = svc.composite_run(args.input, include_hidden=getattr(args, "include_hidden", False), progress_cb=progress, **kwargs)
-            elif cmd == "depth":
-                data = svc.depth_run(args.input, progress_cb=progress, **kwargs)
-            elif cmd == "export":
-                data = svc.export_run(args.input, fmt=getattr(args, "format", "png"), progress_cb=progress, **kwargs)
-            elif cmd == "artifacts":
-                data = svc.artifacts_run(args.input, progress_cb=progress, **kwargs)
-            else:
-                submitted = svc.jobs_submit(args.input, wait=True, progress_cb=progress, **kwargs)
-                data = {
-                    "job": submitted["job"],
-                    "mode": submitted["mode"],
-                    "data": {"export": submitted.get("export")},
-                }
+            remote = _resolve_remote(args)
+            if remote and cmd != "jobs":
+                # 6 种降级路径：远程层任一异常回落到直调，行为不退化。
+                try:
+                    from app.integrated_app import cli_remote as remote_svc
+
+                    out = Path(kwargs["output_dir"]).expanduser().resolve() if kwargs["output_dir"] else svc.RESULTS_DIR
+                    remote_action = {"layers": "layers", "composite": "composite", "depth": "depth", "export": "export", "artifacts": "artifacts"}[cmd]
+                    params = {
+                        "resolution": kwargs["resolution"],
+                        "steps": kwargs["steps"],
+                        "seed": kwargs["seed"],
+                        "low_vram_mode": kwargs["low_vram_mode"],
+                        "group_offload": kwargs["group_offload"],
+                        "depth_resolution": kwargs["depth_resolution"],
+                        "tblr_split": kwargs["tblr_split"],
+                        "tag_preset": kwargs["tag_preset"],
+                        "timeout_s": kwargs["timeout_s"],
+                    }
+                    data = remote_svc.run_action(
+                        remote, remote_action, args.input, mode=kwargs["mode"], params=params,
+                        output_dir=out, fmt=getattr(args, "format", "png"), progress_cb=progress,
+                    )
+                    result = Result.success(data, command=f"{cmd} {action}")
+                    result.warnings = ["HTTP 复用常驻服务（省服务启动；模型仍按任务子进程加载）"]
+                    return emit(result, as_json)
+                except Exception as exc:  # noqa: BLE001 - 降级路径 4/5/6 统一回落
+                    _LOG.warning("远程路径失败，回落直调: %s", exc)
+            try:
+                if cmd == "layers" and action == "run":
+                    data = svc.layers_run(args.input, progress_cb=progress, **kwargs)
+                elif cmd == "composite":
+                    data = svc.composite_run(args.input, include_hidden=getattr(args, "include_hidden", False), progress_cb=progress, **kwargs)
+                elif cmd == "depth":
+                    data = svc.depth_run(args.input, progress_cb=progress, **kwargs)
+                elif cmd == "export":
+                    data = svc.export_run(args.input, fmt=getattr(args, "format", "png"), progress_cb=progress, **kwargs)
+                elif cmd == "artifacts":
+                    data = svc.artifacts_run(args.input, progress_cb=progress, **kwargs)
+                else:
+                    submitted = svc.jobs_submit(args.input, wait=True, progress_cb=progress, **kwargs)
+                    data = {
+                        "job": submitted["job"],
+                        "mode": submitted["mode"],
+                        "data": {"export": submitted.get("export")},
+                    }
+            except ModuleNotFoundError as exc:
+                return emit(Result.failure(f"依赖缺失: {exc}", "NOT_READY", command=f"{cmd} {action}"), as_json)
             return emit(Result.success(data, command=f"{cmd} {action}"), as_json)
 
-        # 查询/取消（直调无跨进程状态 → 明确 NOT_READY，S3 接 HTTP）
+        # 查询/取消：有常驻服务时走 HTTP；否则直调（jobs list 有降级说明，其余明确 NOT_READY）。
+        remote = _resolve_remote(args)
+        if remote:
+            from app.integrated_app import cli_remote as rmt
+
+            if cmd == "jobs" and action == "list":
+                with rmt._client(remote) as client:
+                    data = rmt._check(client.get("/api/jobs"), "查询任务列表")
+                return emit(Result.success(data, command="jobs list"), as_json)
+            if cmd == "jobs" and action == "show":
+                with rmt._client(remote) as client:
+                    data = rmt._check(client.get(f"/api/jobs/{args.job_id}"), "查询任务")
+                return emit(Result.success(data, command="jobs show"), as_json)
+            if cmd == "jobs" and action == "cancel":
+                with rmt._client(remote) as client:
+                    data = rmt._check(client.post(f"/api/jobs/{args.job_id}/cancel"), "取消任务")
+                return emit(Result.success(data, command="jobs cancel"), as_json)
+            if cmd == "layers" and action == "list":
+                return emit(Result.success(rmt.layers(remote, args.job_id), command="layers list"), as_json)
+            if cmd == "layers" and action == "show":
+                layer_data = rmt.layers(remote, args.job_id)
+                found = next((item for item in layer_data.get("layers", []) if item["id"] == args.layer_id), None)
+                if found is None:
+                    return emit(Result.failure(f"图层不存在: {args.layer_id}", "NOT_FOUND", command="layers show"), as_json)
+                return emit(Result.success(found, command="layers show"), as_json)
+            if cmd == "artifacts" and action == "list":
+                with rmt._client(remote) as client:
+                    job = rmt._check(client.get(f"/api/jobs/{args.job_id}"), "查询任务")
+                return emit(Result.success({"artifacts": job.get("artifacts", [])}, command="artifacts list"), as_json)
+            if cmd == "artifacts" and action == "get":
+                with rmt._client(remote) as client:
+                    job_list = rmt._check(client.get("/api/jobs"), "查询任务列表")
+                for job in job_list.get("jobs", []):
+                    for artifact in job.get("artifacts", []):
+                        if artifact.get("artifact_id") == args.artifact_id:
+                            target = Path(svc.RESULTS_DIR) / artifact.get("filename", f"{args.artifact_id}.bin")
+                            download_result = rmt._download_stream(remote, artifact["url"], target)
+                            return emit(Result.success(download_result, command="artifacts get"), as_json)
+                return emit(Result.failure(f"产物不存在: {args.artifact_id}", "NOT_FOUND", command="artifacts get"), as_json)
+
         if cmd == "jobs" and action == "list":
             return emit(Result.success(svc.jobs_list(), command="jobs list"), as_json)
-        if cmd == "layers" and action == "list":
-            return emit(Result.failure("图层查询需 --server 复用常驻服务（S3）", "NOT_READY", command="layers list"), as_json)
-        if cmd == "layers" and action == "show":
-            return emit(Result.failure("图层查询需 --server 复用常驻服务（S3）", "NOT_READY", command="layers show"), as_json)
-        if cmd == "artifacts" and action == "list":
-            return emit(Result.failure("产物查询需 --server 复用常驻服务（S3）", "NOT_READY", command="artifacts list"), as_json)
-        if cmd == "artifacts" and action == "get":
-            return emit(Result.failure("产物下载需 --server 复用常驻服务（S3）", "NOT_READY", command="artifacts get"), as_json)
+        if cmd == "layers" and action in ("list", "show"):
+            return emit(Result.failure("图层查询需 --server 复用常驻服务（S3）", "NOT_READY", command=f"layers {action}"), as_json)
+        if cmd == "artifacts" and action in ("list", "get"):
+            return emit(Result.failure("产物查询需 --server 复用常驻服务（S3）", "NOT_READY", command=f"artifacts {action}"), as_json)
         if cmd == "jobs" and action in ("show", "cancel"):
             return emit(Result.failure("任务查询/取消需 --server 复用常驻服务（S3）", "NOT_READY", command=f"jobs {action}"), as_json)
 
@@ -248,8 +328,6 @@ def _dispatch(cmd: str, action: str | None, args: argparse.Namespace, as_json: b
 
     if cmd == "batch":
         if action == "run":
-            from pathlib import Path
-
             source = Path(args.input).expanduser()
             if not source.is_dir():
                 raise ValueError(f"--batch 要求输入是目录: {source}")

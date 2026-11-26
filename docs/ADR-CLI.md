@@ -127,6 +127,101 @@
 - 正面：人 / agent 可用稳定 machine-readable 接口；桌面安装后 PATH 全局可达；
 - 负面：CLI 直调每次新建 `JobManager`（进程内），长任务必须 `--wait`；常驻复用由 S3 解决。
 
-## 7. 调研回填（S3/S4 执行后更新）
+## 7. S3 调研回填
 
-_待回填：S3 方案 A/B 决策、KPI 墙钟对比；S4 四处阻塞三态结论。_
+### 7.1 三项前置调研结论（命令输出为准）
+
+1. **端口文件**：源码搜索确认原无端口文件（端口由 `port_manager.rs` bind `:0` 预抓，仅内存传递）；
+   已在 `scripts/desktop_launch.py` 增加 `app_root/.server_port` 写入（纯数字）与退出清理，
+   `.gitignore` 忽略该文件。CLI 发现优先级：`--server` > `LAYERED_CLI_SERVER` > 端口文件。
+2. **端点契约（httpx 实测 2026-11-26）**：
+   - `GET /api/health` → 200 `application/json`，裸 dict（**非** Result 信封）；`app=Layered-Compact`
+   - `POST /api/uploads` → 201，multipart `file` + form `role`，返回 `{upload_id,width,height,...}`
+   - `POST /api/jobs` → 202，JSON `{upload_id,mode,params}`，返回 job dict（含 `job_id`）
+   - `GET /api/jobs/{id}` → 200，终态 `SUCCEEDED/FAILED/CANCELLED/TIMEOUT`
+   - `GET /api/jobs/{id}/layers` → 200 JSON；`composite.png`/`depth.png` → 200 `image/png` 裸二进制
+   - `POST /api/jobs/{id}/export` → 200 `{artifact:{artifact_id,url,bytes,...}}`，产物走 `GET /api/artifacts/{id}`
+3. **CSRF / 鉴权**：源码无 middleware，`/api/health` 响应无 `set-cookie`/`X-CSRF-Token` → 无握手，CLI 直连。
+
+### 7.2 方案选择：**方案 B（如实声明）**
+
+真实引擎是**子进程**执行官方 `inference_psd*.py`（`adapters/seethrough.py:Popen`），
+权重在子进程内加载；服务进程只保留 registry 的 `READY/NOT_READY` 状态位（`LOADED` 仅占位）。
+方案 A 要把 9.5GB/3.1GB 权重改为服务进程内常驻，须改写官方 vendored 脚本的生命期，
+超出本仓改造范围且风险过高。故选 B：**HTTP 复用只省服务启动 + 提供跨命令任务共享
+（`jobs list/show/cancel` 才可用），不省每任务的权重加载**。CLI 的 `Result.warnings`
+会明确提示这一点，绝不夸大 KPI。
+
+### 7.3 KPI 实测（墙钟，2026-11-26）
+
+| 路径 | 第 1 次 | 第 2 次 | 说明 |
+|---|---|---|---|
+| 直调（DEMO 512 export png） | 1.965s | — | 进程内构造组件，无 HTTP 往返 |
+| HTTP 复用（同上） | 4.515s | 4.637s | 多 upload+submit+poll+download 往返；无模型加载可省 |
+
+**结论**：DEMO 路径 HTTP 反而慢 2.36x——因为 DEMO 无权重加载，只剩网络往返开销。
+真实 seethrough 路径下 HTTP 仍不省权重加载（子进程每任务加载），收益仅来自省服务启动
+（对桌面壳已常驻场景约为 0）。测量条件：本机 GPU 被真实推理任务占用，绝对数字偏大；
+相对结论（HTTP 不省权重加载）由架构事实保证，不依赖测量精度。
+
+## 8. S4 调研回填
+
+### 8.1 四处可选阻塞三态结论（源码 + 命令输出复核）
+
+| 能力 | 排查结论 | 三态 | 证据 |
+|---|---|---|---|
+| TBLR 缺 LaMa | `capabilities._probe_tblr` 检查 `LAYERED_LAMA_CKPT`/torch hub 缓存；CLI 提交前 0 秒拦截 | **明确报错**（已接入前置校验） | `pytest test_tblr_blocked_zero_second`：exit 3 / `OPTIONAL_CAPABILITY_UNAVAILABLE` / 含 LaMa 下载指引；`--no-tblr` 可绕过 |
+| SAM 缺 detectron2 | 无 API 开关（仅 `/api/models` 预检展示）；`_probe_sam` 检查权重+3 包+入口脚本 | **明确报错**（预检 state=BLOCKED，不作为可请求路径） | `capability_map` 输出 `runtime.detectron2/mmcv/mmdet` + `weights.sam_body` 全缺；CLI 不暴露 SAM 开关，避免假成功 |
+| NF4 缺 bitsandbytes | `_probe_nf4` 检查预量化权重 + `bitsandbytes` + 脚本；CLI 提交前 0 秒拦截 | **明确报错**（已接入前置校验） | `pytest test_nf4_blocked_zero_second`：exit 3 / 错误码 3 / 含 `bitsandbytes` 与预量化权重 repo 指引 |
+| blockswap 硬编码 Marigold 仓库 | 上游 vendored 脚本 `external/see-through/inference/scripts/inference_psd_blockswap.py:407` 硬编码 `repo_id_depth='24yearsold/seethroughv0.0.1_marigold'`，其 argparse 无 `--repo_id_depth` | **out-of-scope（上游代码）+ 本仓缓解** | 本仓 `MODE_COMMANDS["blockswap"]["repos"]=("layerdiff",)` 只传 layerdiff；改上游脚本超出硬边界。缓解：预检要求本地权重就位 + 文档披露「离线时依赖 HF 缓存命中该 repo id」；未做真实回归，不冒充可用 |
+
+### 8.2 分派表排查（头号原因排除）
+
+`registry / config/models.yaml / MODE_COMMANDS / adapters` 四处均已注册四类低显存模式；
+Web 端与 CLI 端共用同一 `ModelRegistry` + `SeeThroughAdapter`，不存在「Web 有、CLI 漏注册」。
+唯一差异是 CLI 新增了提交前 0 秒能力校验（Web 在 `POST /api/jobs` 里做同等校验，行为一致）。
+
+### 8.3 Qwen out-of-scope 声明
+
+`config/models.yaml` 保留 `qwen_image_layered`（53.7GB，20B，role=comparison_only）仅作能力对比；
+`ModelRegistry.preflight` 硬编码 `ready=False`，`state=NOT_READY`，无任何加载/推理入口。
+CLI `engines`/`models` 会列出它但标注 comparison_only，**不接入**。本轮未尝试接入（任务书红线）。
+
+### 8.4 真实 512 闭环 CLI 冒烟
+
+见 `reports/cli-real-512-smoke.md`：exit 0、engine=SEE_THROUGH、demo=false、17 图层 PNG 全部可 reopen、
+17/17 层带深度、源 PSD 1.87MB；墙钟 1197s（steps=10，GPU 被用户 ComfyUI 占用，非性能基准）。
+第一次 30 steps/900s 因并发负载超时（TIMEOUT，非引擎缺陷），第二次独占 GPU + 10 steps + 2400s 成功。
+日志计数印证方案 B（子进程每任务加载权重）。
+
+## 9. 更新路线回填（U）
+
+### 9.1 「假路线」确认
+
+全仓搜索 `tauri_plugin_updater` / `check-update` / 增量资产配置 → 无；`tauri.conf.json` 无 updater 段，
+`Cargo.toml` 无 updater 插件，**确认为无路线**，不是两条路线冲突。
+
+### 9.2 单一完整包实现
+
+- `desktop/src-tauri/src/updater.rs`（新建）：`ASSET_TEMPLATE` 只认 `Layered-Compact-Setup-v{version}.exe`；
+  `installer_args()` 返回 `/S /RELAUNCH`；`sha256_file` / `verify_sha256` 校验完整包；
+  `launch_installer` 用 `DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP` 保证壳死后安装器存活。
+- `main.rs` 新增 `install_update` 命令：校验 → emit `update-installing` → 启动安装器 → `exit(0)` 有序退出。
+- `setup.nsi` 安装段末尾 `${StrStr} $CMDLINE "/RELAUNCH"` → `Exec '"$INSTDIR\${APP_EXE}"'`（第 7 步）。
+- `desktop/src/index.html` 新增 `update-installing` 监听，提示「装完自动重启」。
+- `.github/workflows/verify-relaunch.yml`：workflow_dispatch → 下载完整 exe → SHA256 → `/S /RELAUNCH` →
+  断言进程自动出现 + 版本文件正确；含 checkout + `--repo` 双保险与 `$appPid`（`$pid` 只读）。
+
+### 9.3 验收层次
+
+| 层 | 手段 | 结果 |
+|---|---|---|
+| L1 静态契约 | `tests/test_update_relaunch.py` 7 项 | PASS：Rust/NSIS/前端三处成对、无 zip 回退、workflow 契约 |
+| L2 NSIS 探针 | 最小脚本真跑 `/S /RELAUNCH` | PASS：带标志生成 `relaunched.flag` + Exec；不带标志不触发；临时目录已送回收站 |
+| L3 CI 端到端 | `verify-relaunch.yml` | 未跑：本轮只 commit 不 push，无 Release 资产可下载；需发版后手动触发 workflow |
+
+### 9.4 用词与资产纪律
+
+新用户是「全新安装」，老用户重复运行安装包才是「覆盖安装」；Release 资产默认不动，删除需用户明确授权。
+权重 9.5GB + 3.1GB 不进安装包，走应用内下载管理器；不为省流量引入差分/增量双路线（维护成本 > 流量成本）。
+

@@ -301,6 +301,9 @@ Section "Uninstall"
   layered_keep_data:
 
   ; 先删程序（代码 / venv / runtime / 官方仓库 / 文档 / 壳 / 卸载器），模型目录只做空目录回收
+  ; 运行态端口文件（desktop_launch 启动写、被 /T /F 杀掉时不会自清）必须显式删除，
+  ; 否则隐藏文件会让 $INSTDIR\app 永远非空，空安装目录无法整体回收。
+  Delete "$INSTDIR\app\.server_port"
   RMDir /r "$INSTDIR\app\app"
   RMDir /r "$INSTDIR\app\.venv"
   RMDir /r "$INSTDIR\app\external"

@@ -10,6 +10,7 @@ fn main() {
                 "retry_start",
                 "open_models_dir",
                 "open_model_guide",
+                "check_update",
                 "install_update",
             ]),
         ),

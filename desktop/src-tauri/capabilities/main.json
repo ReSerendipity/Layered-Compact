@@ -10,6 +10,7 @@
     "allow-retry-start",
     "allow-open-models-dir",
     "allow-open-model-guide",
+    "allow-check-update",
     "allow-install-update"
   ],
   "remote": {

@@ -242,7 +242,10 @@ HTTP 路径只省服务启动、提供 `jobs list/show/cancel` 跨命令共享�
 
 ## 12. 更新路线
 
-单一完整包路线：官网下载与客户端「检查更新」给同一个 `Layered-Compact-Setup-v<version>.exe`。
-自更新链路：下载完整包 + SHA256 → 应用有序退出 → NSIS `/S` 静默安装 →
-安装器按 `/RELAUNCH` 自动重启应用（第 7 步）；权重走应用内下载管理器，不随包分发，不引入差分/增量双路线。
-验收 workflow 见 `.github/workflows/verify-relaunch.yml`（发版后手动触发）。
+单一完整资产集路线：官网下载与客户端「检查更新」给同一套
+`Layered-Compact-Setup-v<version>.exe` + `Layered-Compact-Data.7z.001..NNN` + `SHA256SUMS`。
+自更新链路：解析唯一 Setup、卷号连续的全部分卷与清单 → 下载到同一版本目录并逐文件校验 SHA256 →
+应用有序退出 → NSIS `/S` 静默安装 → 安装器按 `/RELAUNCH` 自动重启应用（第 7 步）。
+缺 Setup、缺 `.001`、卷号断号、缺 `SHA256SUMS` 或任一哈希不符都明确失败、不启动安装器，
+绝不回退增量 zip 或任意 exe。权重走应用内下载管理器，不随包分发，不引入差分/增量双路线。
+验收 workflow 见 `.github/workflows/verify-relaunch.yml`（发版后手动触发，下载完整资产集并实装验收）。

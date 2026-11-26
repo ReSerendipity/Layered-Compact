@@ -563,6 +563,70 @@
     }
   }
 
+  // ------------------------------------------------------- 桌面壳完整资产集更新
+  function desktopBridge() {
+    const tauri = window.__TAURI__;
+    if (!tauri || !tauri.core || typeof tauri.core.invoke !== "function") return null;
+    return tauri;
+  }
+
+  function formatUpdateBytes(bytes) {
+    const value = Number(bytes) || 0;
+    if (value >= 1024 * 1024 * 1024) return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(value / 1024).toFixed(1)} KB`;
+  }
+
+  async function checkDesktopUpdate() {
+    const tauri = desktopBridge();
+    if (!tauri) {
+      toast("浏览器模式无桌面桥，更新请在桌面应用内操作", "");
+      return;
+    }
+    const button = $("updateBtn");
+    button.disabled = true;
+    try {
+      const info = await tauri.core.invoke("check_update");
+      if (!info) {
+        toast("当前已是最新版本", "ok");
+        return;
+      }
+      const ok = window.confirm(
+        `发现新版本 v${info.version}\n` +
+          `完整资产集：安装包 + ${info.volume_count} 个数据卷，共 ${formatUpdateBytes(info.total_bytes)}。\n` +
+          "下载并全部通过 SHA256 校验后，应用会关闭，安装器完成安装并自动重启。是否继续？"
+      );
+      if (!ok) {
+        toast(`已暂缓更新 v${info.version}`, "");
+        return;
+      }
+      toast(`开始下载 v${info.version} 完整资产集…`, "");
+      await tauri.core.invoke("install_update", { info });
+    } catch (error) {
+      toast(`更新失败：${error && error.message ? error.message : error}`, "error");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function bindDesktopUpdate() {
+    const tauri = desktopBridge();
+    if (!tauri) return;
+    const button = $("updateBtn");
+    button.classList.remove("hidden");
+    button.addEventListener("click", checkDesktopUpdate);
+    if (tauri.event && typeof tauri.event.listen === "function") {
+      tauri.event.listen("update-progress", (event) => {
+        const payload = event.payload || {};
+        const percent = Math.round((Number(payload.ratio) || 0) * 100);
+        toast(
+          `更新：${payload.file || "资产"}（${payload.index || 0}/${payload.total || 0}，${percent}%）`,
+          ""
+        );
+      });
+    }
+  }
+
   // --------------------------------------------------------------------- init
   function bind() {
     setupDrop($("sourceDrop"), $("sourceInput"), "source");
@@ -599,6 +663,7 @@
 
   async function init() {
     bind();
+    bindDesktopUpdate();
     setExportEnabled(false);
     await Promise.all([refreshHealth(), refreshModels()]);
   }

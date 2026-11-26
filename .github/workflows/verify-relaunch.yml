@@ -1,9 +1,9 @@
 name: Verify Auto-Relaunch
 
 # 自更新第 7 步端到端验收：在 GitHub runner 上真跑 NSIS /S /RELAUNCH，
-# 验证「安装完自动拉起应用」成立（单一完整包路线，无增量包）。
+# 验证「安装完自动拉起应用」成立（完整资产集路线，无增量包）。
 # 触发：workflow_dispatch 输入 tag（如 v0.1.0）。
-# 判据：安装器退出后 Layered-Compact.exe 进程自动出现 + 版本文件正确。
+# 判据：Setup + 全部分卷 + SHA256SUMS 全部校验通过后，安装器退出、应用自动出现、版本文件正确。
 
 on:
   workflow_dispatch:
@@ -34,7 +34,7 @@ jobs:
           "version=$ver" >> $env:GITHUB_OUTPUT
           Write-Host "target: tag=$tag version=$ver"
 
-      - name: Download full installer from Release
+      - name: Download complete asset set from Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -42,25 +42,62 @@ jobs:
           $tag = "${{ steps.target.outputs.tag }}"
           $ver = "${{ steps.target.outputs.version }}"
           New-Item -ItemType Directory -Path 'dist/verify' -Force | Out-Null
-          gh release download $tag --repo "${{ github.repository }}" --pattern "Layered-Compact-Setup-v$ver.exe" --dir 'dist/verify'
-          if ($LASTEXITCODE -ne 0) { throw "下载安装包失败: $tag" }
-          $exe = "dist/verify/Layered-Compact-Setup-v$ver.exe"
-          if (-not (Test-Path -LiteralPath $exe)) { throw "未见安装包: $exe" }
-          Get-Item -LiteralPath $exe | Select-Object Name, Length | Format-Table
+          gh release download $tag --repo "${{ github.repository }}" `
+            --pattern "Layered-Compact-Setup-v$ver.exe" `
+            --pattern "Layered-Compact-Data.7z.*" `
+            --pattern "SHA256SUMS" `
+            --dir 'dist/verify'
+          if ($LASTEXITCODE -ne 0) { throw "下载完整资产集失败: $tag" }
 
-      - name: Verify SHA256
+      - name: Assert complete asset set and verify every SHA256
         shell: pwsh
         run: |
           $ver = "${{ steps.target.outputs.version }}"
-          $exe = "dist/verify/Layered-Compact-Setup-v$ver.exe"
-          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          $shaFile = "$exe.sha256"
-          if (Test-Path -LiteralPath $shaFile) {
-            $expected = (Get-Content -LiteralPath $shaFile -Raw).Trim().Split(' ')[0]
-            if ($hash -ne $expected) { throw "SHA256 不匹配: expected=$expected actual=$hash" }
-          } else {
-            Write-Warning "Release 无 .sha256 资产，跳过比对（实际 hash: $hash）"
+          $dir = 'dist/verify'
+          $setupName = "Layered-Compact-Setup-v$ver.exe"
+          if (-not (Test-Path -LiteralPath (Join-Path $dir $setupName))) {
+            throw "缺少唯一安装包: $setupName"
           }
+
+          $volumeFiles = @(Get-ChildItem -LiteralPath $dir -File -Filter 'Layered-Compact-Data.7z.*' | Sort-Object Name)
+          if ($volumeFiles.Count -lt 1) { throw "缺少数据分卷 Layered-Compact-Data.7z.001..NNN" }
+          for ($i = 0; $i -lt $volumeFiles.Count; $i++) {
+            $expected = 'Layered-Compact-Data.7z.{0:D3}' -f ($i + 1)
+            if ($volumeFiles[$i].Name -ne $expected) {
+              throw "数据卷号不连续：期望 $expected，实际 $($volumeFiles[$i].Name)"
+            }
+          }
+
+          $sumsPath = Join-Path $dir 'SHA256SUMS'
+          if (-not (Test-Path -LiteralPath $sumsPath)) { throw "缺少 SHA256SUMS，无法校验完整性" }
+          $entries = @{}
+          foreach ($line in (Get-Content -LiteralPath $sumsPath -Encoding UTF8)) {
+            $line = $line.Trim()
+            if (-not $line -or $line.StartsWith('#')) { continue }
+            $fields = $line -split '\s+', 2
+            if ($fields.Count -ne 2) { throw "SHA256SUMS 行格式错误: $line" }
+            $name = $fields[1].TrimStart('*')
+            if ($entries.ContainsKey($name)) { throw "SHA256SUMS 重复条目: $name" }
+            $entries[$name] = $fields[0].ToLowerInvariant()
+          }
+          if ($entries.Count -eq 0) { throw "SHA256SUMS 为空" }
+
+          $required = @($setupName) + @($volumeFiles.Name)
+          foreach ($name in $required) {
+            if (-not $entries.ContainsKey($name)) { throw "SHA256SUMS 未列出必需资产: $name" }
+          }
+          foreach ($name in $entries.Keys) {
+            if ($required -notcontains $name) { throw "SHA256SUMS 含资产集外条目: $name" }
+          }
+          foreach ($name in $required) {
+            $path = Join-Path $dir $name
+            $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $entries[$name]) {
+              throw "SHA256 不匹配: $name expected=$($entries[$name]) actual=$actual"
+            }
+            Write-Host "OK  $name  $actual"
+          }
+          Write-Host "PASS: Setup + $($volumeFiles.Count) 个数据卷 + SHA256SUMS 全部校验通过"
 
       - name: No pre-existing app (clean runner sanity)
         shell: pwsh
@@ -73,10 +110,13 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ steps.target.outputs.version }}"
+          $dir = (Resolve-Path 'dist/verify').Path
+          $volumes = @(Get-ChildItem -LiteralPath $dir -File -Filter 'Layered-Compact-Data.7z.*')
+          if ($volumes.Count -lt 1) { throw "安装前缺少数据分卷，安装器会 Abort" }
           $exe = (Resolve-Path "dist/verify/Layered-Compact-Setup-v$ver.exe").Path
-          Write-Host "launching installer with /S /RELAUNCH: $exe"
+          Write-Host "launching installer with /S /RELAUNCH: $exe (volumes=$($volumes.Count))"
           # NSIS 安装完会 Exec 拉起应用；安装器自身随后退出。
-          $p = Start-Process -FilePath $exe -ArgumentList '/S','/RELAUNCH' -PassThru
+          $p = Start-Process -FilePath $exe -ArgumentList '/S','/RELAUNCH' -WorkingDirectory $dir -PassThru
           $p | Wait-Process -Timeout 900 -ErrorAction Stop
           Write-Host "installer exited with code $($p.ExitCode)"
 

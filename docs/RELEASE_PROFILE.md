@@ -82,10 +82,15 @@
 | `SHA256SUMS` | 覆盖 Setup 与全部分卷（LF 行尾，可 `sha256sum -c`） |
 | `upload-list.json` | 待上传清单（文件名/字节/SHA256） |
 
+客户端「检查更新」下载同一套资产（Setup + 全部分卷 + `SHA256SUMS`）到
+`%LOCALAPPDATA%\Layered-Compact\updates\<version>`，逐文件校验后以 `/S /RELAUNCH` 安装；
+缺卷/断号/缺清单/哈希不符均明确失败，不启动安装器。
+
 构建根：`D:/R5Build/Layered-Compact/`（`cargo-target`、`runtime`、`staging`、`dist`、`tmp`、`smoke` 全在 D 盘）。
 
 ## 6. 已知边界
 
 - 安装包不携带模型权重；装后首次启动即使无权重也必须得到 `NOT_READY` 而不是假成功。
 - 真实推理需要 NVIDIA 驱动与 10GB 级显存（见 `docs/MODELS.md` §3）；`/api/system/status` 只报告应用进程自身的 torch 状态，安装包内的 See-Through 环境另带 torch。
-- 安装/卸载不做联网下载；分卷需与 Setup 同目录。
+- 安装/卸载不做联网下载；分卷需与 Setup 同目录。客户端更新器需要联网下载完整资产集
+  （Setup + 全部分卷 + `SHA256SUMS`），校验通过后才调用安装器。

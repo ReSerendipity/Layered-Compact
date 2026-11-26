@@ -68,6 +68,14 @@
   dd { margin: 0; word-break: break-all; color: #c9d6ea; }
   .hint { margin: 20px 0 0; color: var(--muted); font-size: 12px; line-height: 1.75; }
   .hint b { color: var(--warn); }
+  .update {
+    margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--line);
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  }
+  .update-text { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; flex-basis: 100%; }
+  .update-text.err { color: var(--err); }
+  .update-text.ok { color: var(--ok); }
+  .update-text[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -93,6 +101,12 @@
       <button id="retry">重试启动</button>
       <button id="openModels" class="secondary">打开模型目录</button>
       <button id="openGuide" class="secondary">模型放置指南</button>
+    </div>
+
+    <div class="update">
+      <button id="checkUpdate" class="secondary" type="button">检查更新</button>
+      <button id="installUpdate" type="button" hidden>下载并安装</button>
+      <p id="updateText" class="update-text" hidden></p>
     </div>
 
     <dl class="meta">
@@ -151,6 +165,75 @@
       $("actions").hidden = false;
     }
 
+    const updateText = $("updateText");
+    const installUpdate = $("installUpdate");
+    const checkUpdate = $("checkUpdate");
+    let pendingUpdate = null;
+
+    function fmtBytes(bytes) {
+      const value = Number(bytes) || 0;
+      if (value >= 1024 * 1024 * 1024) return (value / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+      if (value >= 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + " MB";
+      if (value >= 1024) return (value / 1024).toFixed(1) + " KB";
+      return value + " B";
+    }
+
+    function setUpdateText(text, kind) {
+      updateText.textContent = text || "";
+      updateText.hidden = !text;
+      updateText.className = "update-text" + (kind ? " " + kind : "");
+    }
+
+    async function runCheck(auto) {
+      if (!bridge || !bridge.isTauri) return;
+      checkUpdate.disabled = true;
+      if (!auto) setUpdateText("正在检查更新…");
+      try {
+        const info = await bridge.invoke("check_update");
+        if (!info) {
+          pendingUpdate = null;
+          installUpdate.hidden = true;
+          if (!auto) setUpdateText("当前已是最新版本。", "ok");
+          return;
+        }
+        pendingUpdate = info;
+        setUpdateText(
+          `发现新版本 v${info.version}：安装包 + ${info.volume_count} 个数据卷，共 ${fmtBytes(info.total_bytes)}。`,
+          "ok"
+        );
+        installUpdate.hidden = false;
+      } catch (error) {
+        pendingUpdate = null;
+        installUpdate.hidden = true;
+        setUpdateText(
+          auto ? "暂时无法检查更新，可稍后手动重试。" : `检查更新失败：${error}`,
+          auto ? "" : "err"
+        );
+      } finally {
+        checkUpdate.disabled = false;
+      }
+    }
+
+    async function runInstall() {
+      if (!pendingUpdate) return;
+      const info = pendingUpdate;
+      const confirmed = window.confirm(
+        `下载并安装 v${info.version}？\n将下载安装包与 ${info.volume_count} 个数据卷（共 ${fmtBytes(info.total_bytes)}），` +
+          "全部 SHA256 校验通过后应用会自动关闭，安装器完成安装并重新启动。"
+      );
+      if (!confirmed) return;
+      installUpdate.disabled = true;
+      checkUpdate.disabled = true;
+      setUpdateText("正在下载完整资产集（安装包 + 全部分卷 + SHA256SUMS）…");
+      try {
+        await bridge.invoke("install_update", { info });
+      } catch (error) {
+        setUpdateText(`更新失败：${error}`, "err");
+        installUpdate.disabled = false;
+        checkUpdate.disabled = false;
+      }
+    }
+
     async function boot() {
       if (!bridge || !bridge.isTauri) {
         $("statusText").textContent = "请通过 Layered-Compact 桌面应用启动";
@@ -173,12 +256,21 @@
       }
 
       await bridge.listen("startup-status", (event) => render(event.payload));
+      // 完整资产集下载进度：安装包 + 全部分卷 + SHA256SUMS 逐个落盘并校验。
+      await bridge.listen("update-progress", (event) => {
+        const payload = event.payload || {};
+        const percent = Math.round((Number(payload.ratio) || 0) * 100);
+        setUpdateText(
+          `正在下载 ${payload.file || "更新资产"}（${payload.index || 0}/${payload.total || 0}，${percent}%）…`
+        );
+      });
       // 自更新第 7 步：应用即将退出，安装器装完会自动重启；不会出现 update-done。
       await bridge.listen("update-installing", (event) => {
         const message = (event.payload && event.payload.message) || "应用即将关闭，安装程序将自动完成更新并重新启动。";
         $("statusText").textContent = message;
         $("spinner").hidden = true;
         $("actions").hidden = true;
+        $("updateText").hidden = true;
         $("errorText").hidden = true;
         $("missingList").hidden = true;
       });
@@ -187,6 +279,10 @@
       } catch (err) {
         console.warn("get_startup_status 失败", err);
       }
+
+      checkUpdate.addEventListener("click", () => runCheck(false));
+      installUpdate.addEventListener("click", runInstall);
+      runCheck(true);
 
       $("retry").addEventListener("click", async () => {
         $("retry").disabled = true;

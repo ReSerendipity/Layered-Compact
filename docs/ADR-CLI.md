@@ -201,16 +201,20 @@ CLI `engines`/`models` 会列出它但标注 comparison_only，**不接入**。�
 全仓搜索 `tauri_plugin_updater` / `check-update` / 增量资产配置 → 无；`tauri.conf.json` 无 updater 段，
 `Cargo.toml` 无 updater 插件，**确认为无路线**，不是两条路线冲突。
 
-### 9.2 单一完整包实现
+### 9.2 单一完整资产集实现（R5 更新）
 
-- `desktop/src-tauri/src/updater.rs`（新建）：`ASSET_TEMPLATE` 只认 `Layered-Compact-Setup-v{version}.exe`；
-  `installer_args()` 返回 `/S /RELAUNCH`；`sha256_file` / `verify_sha256` 校验完整包；
-  `launch_installer` 用 `DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP` 保证壳死后安装器存活。
-- `main.rs` 新增 `install_update` 命令：校验 → emit `update-installing` → 启动安装器 → `exit(0)` 有序退出。
-- `setup.nsi` 安装段末尾 `${StrStr} $CMDLINE "/RELAUNCH"` → `Exec '"$INSTDIR\${APP_EXE}"'`（第 7 步）。
-- `desktop/src/index.html` 新增 `update-installing` 监听，提示「装完自动重启」。
-- `.github/workflows/verify-relaunch.yml`：workflow_dispatch → 下载完整 exe → SHA256 → `/S /RELAUNCH` →
-  断言进程自动出现 + 版本文件正确；含 checkout + `--repo` 双保险与 `$appPid`（`$pid` 只读）。
+- `desktop/src-tauri/src/updater.rs`：资产契约 = 唯一 `Layered-Compact-Setup-v<version>.exe` +
+  `Layered-Compact-Data.7z.001..NNN`（三位卷号、从 001 起连续，缺卷/断号即失败）+ `SHA256SUMS`
+  （必须恰好覆盖 Setup 与全部分卷，缺项/多项/哈希不符即失败）；`plan_assets` 拒绝任意 exe 与增量包。
+  `installer_args()` 返回 `/S /RELAUNCH`；`sha256_file` 64KiB 流式哈希，分卷不整体入内存。
+  资产统一落 `%LOCALAPPDATA%\Layered-Compact\updates\<version>`：先写 `.part`，哈希通过后原子改名；
+  全部校验通过才 `launch_installer`（`DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP`），事件先发完。
+  HTTP 走系统自带 `curl`（`LAYERED_CURL` 可覆盖），不新增 crate 依赖。
+- `main.rs`：`check_update` 返回完整资产集 `UpdateInfo`；`install_update(info)` 下载/校验/安装/`exit(0)`。
+- `desktop/src/index.html` 加载页新增「检查更新 / 下载并安装」；`app/static/app.js` 工作台顶栏
+  新增「检查更新」入口（Tauri 桥可用时显示），两处都监听 `update-progress`。
+- `.github/workflows/verify-relaunch.yml`：workflow_dispatch → `gh release download` 下载 Setup +
+  全部分卷 + `SHA256SUMS` → 卷号连续性 + 逐文件 SHA256 → `/S /RELAUNCH` → 断言进程自动出现 + 版本文件正确。
 
 ### 9.3 验收层次
 

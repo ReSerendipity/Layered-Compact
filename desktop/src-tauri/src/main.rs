@@ -295,38 +295,17 @@ fn open_models_dir() -> Result<String, String> {
     Ok(dir.display().to_string())
 }
 
-/// 自更新：校验完整包 SHA256 → 广播 update-installing → 启动 /S /RELAUNCH 安装器。
+/// 自更新：检查 Release 是否提供完整资产集（Setup + 全部分卷 + SHA256SUMS）。
+#[tauri::command]
+fn check_update() -> Result<Option<updater::UpdateInfo>, String> {
+    updater::check_update()
+}
+
+/// 自更新：下载并逐文件校验完整资产集 → 广播 update-installing → `/S /RELAUNCH` 安装。
 /// 安装器会 KillRunning 杀掉本进程，事件必须在 spawn 前发完。
 #[tauri::command]
-fn install_update(app: AppHandle, installer_path: String, expected_sha256: String, version: String) -> Result<(), String> {
-    use updater::{asset_name, installer_args, launch_installer, sha256_file, verify_sha256};
-
-    // 单一完整包契约：只接受官网同款完整 exe 名，拒绝增量/任意改名包。
-    let expected_name = asset_name(&version);
-    let path = std::path::PathBuf::from(&installer_path);
-    let actual_name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    if actual_name != expected_name {
-        return Err(format!("安装包名不符（单一完整包路线）: expected={expected_name}, actual={actual_name}"));
-    }
-    if !path.is_file() {
-        return Err(format!("安装包不存在: {installer_path}"));
-    }
-    let actual = sha256_file(&path).map_err(|e| format!("{e:#}"))?;
-    verify_sha256(&actual, &expected_sha256).map_err(|e| format!("{e:#}"))?;
-    log::info!(
-        "更新包校验通过，准备启动安装器（参数 {:?}）: {}",
-        installer_args(),
-        path.display()
-    );
-    if let Err(e) = app.emit(
-        "update-installing",
-        serde_json::json!({"message": "应用即将关闭，安装程序将自动完成更新并重新启动。"}),
-    ) {
-        log::warn!("广播 update-installing 失败：{e}");
-    }
-    launch_installer(&path).map_err(|e| format!("{e:#}"))?;
-    // 安装器带 /RELAUNCH，装完自动拉起应用；此处有序退出，无需强杀兜底。
-    std::process::exit(0);
+fn install_update(app: AppHandle, info: updater::UpdateInfo) -> Result<(), String> {
+    updater::install_update(app, info)
 }
 
 #[tauri::command]
@@ -523,6 +502,7 @@ fn main() {
             retry_start,
             open_models_dir,
             open_model_guide,
+            check_update,
             install_update,
         ])
         .setup(setup)

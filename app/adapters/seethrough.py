@@ -16,7 +16,6 @@ import os
 import queue
 import subprocess
 import threading
-import time
 from pathlib import Path
 
 import numpy as np

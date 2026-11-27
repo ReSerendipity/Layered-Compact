@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import io
-import json
 import threading
 import uuid
 from dataclasses import dataclass
@@ -12,7 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, File, Form, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, Response
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
@@ -32,18 +31,16 @@ from app.config import (
     UPLOAD_DIR,
     WORKSPACE,
     ensure_dirs,
-    models_config,
 )
 from app.errors import (
-    AppError,
     CapabilityUnavailable,
     DepthUnavailable,
     ExportVerificationFailed,
     InvalidImage,
     ModelNotReady,
     NotFound,
-    UploadTooLarge,
     UnsupportedImage,
+    UploadTooLarge,
     ValidationError,
 )
 from app.models_registry import ModelRegistry

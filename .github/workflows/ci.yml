@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality-gate:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install ruff mypy pre-commit
+
+      - name: ruff (whole repository)
+        run: python -m ruff check .
+
+      - name: mypy (CLI modules)
+        run: python -m mypy app/integrated_app
+
+      - name: pytest
+        run: python -m pytest -q
+
+      - name: Rust tests
+        working-directory: desktop/src-tauri
+        run: cargo test

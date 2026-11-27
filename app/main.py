@@ -9,10 +9,10 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.encoders import jsonable_encoder
 
 from app.api import job_manager, registry, router
 from app.config import APP_NAME, APP_VERSION, ROOT, STATUS_LABEL, ensure_dirs

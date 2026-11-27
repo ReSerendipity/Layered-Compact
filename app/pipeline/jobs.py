@@ -1,7 +1,6 @@
 """In-memory job queue with progress, cancellation and timeout."""
 from __future__ import annotations
 
-import json
 import threading
 import time
 import traceback
@@ -10,9 +9,9 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable
 
-from app.errors import AppError, JobNotEditable, LayerNameConflict, NotFound, ValidationError
+from app.errors import AppError, JobNotEditable, NotFound, ValidationError
 from app.pipeline.layers import Layer, normalize_layer_name, reorder_layers, sort_layers_by_depth
 
 TERMINAL = {"SUCCEEDED", "FAILED", "CANCELLED", "TIMEOUT"}

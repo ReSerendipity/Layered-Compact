@@ -39,7 +39,7 @@ def main():
     frame = info.get("frame_size")
 
     psd = PSDImage.open(psd_path)
-    layers = [l for l in psd if getattr(l, "kind", "") == "pixel"]
+    layers = [psd_layer for psd_layer in psd if getattr(psd_layer, "kind", "") == "pixel"]
 
     rows = []
     alpha_ok = True
@@ -91,7 +91,7 @@ def main():
     depth_psd_path = os.path.splitext(psd_path)[0] + "_depth.psd"
     depth_layers = 0
     if os.path.isfile(depth_psd_path):
-        depth_layers = len([l for l in PSDImage.open(depth_psd_path) if getattr(l, "kind", "") == "pixel"])
+        depth_layers = len([psd_layer for psd_layer in PSDImage.open(depth_psd_path) if getattr(psd_layer, "kind", "") == "pixel"])
 
     report = {
         "psd": psd_path,

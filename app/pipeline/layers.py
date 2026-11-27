@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
-import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from app.errors import LayerNameConflict, ValidationError

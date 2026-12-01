@@ -17,6 +17,7 @@ import queue
 import subprocess
 import threading
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from PIL import Image
@@ -25,7 +26,8 @@ from psd_tools import PSDImage
 from app.capabilities import capability_map
 from app.errors import CapabilityUnavailable, EngineRunFailed, ModelNotReady, ValidationError
 from app.models_registry import ModelRegistry
-from app.pipeline.jobs import JobCancelled, JobTimeout, ProgressReporter
+from app.pipeline.engine_lock import engine_lock
+from app.pipeline.jobs import ProgressReporter
 from app.pipeline.layers import Layer, create_layer_from_image
 
 STAGE_KEYWORDS = (
@@ -38,7 +40,7 @@ STAGE_KEYWORDS = (
 # an argv: the quantized and blockswap scripts use --num_inference_steps and the
 # blockswap script hardcodes the depth repo (no --repo_id_depth).  Passing the
 # bf16 argv to them fails in argparse, so each mode declares its own whitelist.
-MODE_COMMANDS = {
+MODE_COMMANDS: dict[str, dict[str, Any]] = {
     "bf16": {
         "script": "bf16",
         "steps_flag": "--inference_steps",
@@ -70,10 +72,38 @@ MODE_COMMANDS = {
 }
 
 
+def probe_vram() -> dict[str, float]:
+    """Return total/free GPU memory in GiB without importing torch."""
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total,memory.free", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        line = result.stdout.strip().splitlines()[0]
+        total_raw, free_raw = line.split(",", 1)
+        return {"total_gib": float(total_raw) / 1024.0, "free_gib": float(free_raw) / 1024.0}
+    except (OSError, IndexError, ValueError, subprocess.SubprocessError) as exc:
+        raise EngineRunFailed(
+            "无法探测 NVIDIA 显存；已拒绝启动真实引擎",
+            details={"error": str(exc), "hint": "安装/修复 nvidia-smi，并确认 GPU 对当前用户可见"},
+        ) from exc
+
+
+def required_vram_gib(resolution: int, low_vram_mode: str) -> float:
+    if low_vram_mode in ("nf4", "blockswap"):
+        return 8.0
+    return {512: 10.5, 768: 11.5, 1024: 14.0, 1280: 16.0}.get(int(resolution), 16.0)
+
+
 class SeeThroughAdapter:
-    def __init__(self, registry: ModelRegistry):
+    def __init__(self, registry: ModelRegistry, *, vram_probe=None):
         self.registry = registry
         self.state = "NOT_READY"
+        # Injectable so tests never need a GPU or nvidia-smi.
+        self._vram_probe = vram_probe or probe_vram
 
     # ---------------------------------------------------------------- preflight
     def preflight(self) -> dict:
@@ -121,85 +151,104 @@ class SeeThroughAdapter:
         )
 
         reporter.update(20, "engine_start", f"启动官方脚本: {script.name} ({mode})")
+        reporter.check()
         env = self._engine_env(repo)
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-        try:
-            process = subprocess.Popen(
-                command,
-                cwd=str(repo),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                env=env,
-                creationflags=creationflags,
-            )
-        except OSError as exc:
-            raise ModelNotReady(
-                f"无法启动官方脚本解释器: {command[0]}",
-                details={"error": str(exc), "hint": "设置 LAYERED_SEETHROUGH_PYTHON 为官方环境 Python"},
-            ) from exc
-
-        tail: list[str] = []
-        line_queue: queue.Queue[str | None] = queue.Queue()
         engine_log = out_dir / "engine.log"
+        tail: list[str] = []
+        process: subprocess.Popen | None = None
+        log_handle = None
+        reader: threading.Thread | None = None
 
-        def pump() -> None:
-            assert process.stdout is not None
-            try:
-                for line in iter(process.stdout.readline, ""):
-                    line_queue.put(line)
-            finally:
-                line_queue.put(None)
-
-        reader = threading.Thread(target=pump, daemon=True)
-        reader.start()
-        log_handle = engine_log.open("w", encoding="utf-8", errors="replace")
         try:
-            while True:
-                reporter.check()
+            # The lock covers log creation, Popen and the complete child lifetime.
+            with engine_lock(reporter=reporter):
+                self._check_vram(int(params.get("resolution", 1280)), mode)
+                log_handle = engine_log.open("w", encoding="utf-8", errors="replace")
                 try:
-                    item = line_queue.get(timeout=1.0)
-                except queue.Empty:
-                    if process.poll() is not None:
-                        break
-                    continue
-                if item is None:
-                    break
-                log_handle.write(item)
-                log_handle.flush()
-                line = item.rstrip()
-                if line:
-                    tail.append(line)
-                    if len(tail) > 80:
-                        tail.pop(0)
-                    lowered = line.lower()
-                    for keyword, (progress, stage, message) in STAGE_KEYWORDS:
-                        if keyword in lowered:
-                            reporter.update(progress, stage, message)
-                            break
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
-        except (JobCancelled, JobTimeout):
-            self._terminate(process)
-            raise
-        finally:
-            log_handle.close()
+                    process = subprocess.Popen(
+                        command,
+                        cwd=str(repo),
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        bufsize=1,
+                        env=env,
+                        creationflags=creationflags,
+                    )
+                except OSError as exc:
+                    raise ModelNotReady(
+                        f"无法启动官方脚本解释器: {command[0]}",
+                        details={"error": str(exc), "hint": "设置 LAYERED_SEETHROUGH_PYTHON 为官方环境 Python"},
+                    ) from exc
 
+                line_queue: queue.Queue[str | None] = queue.Queue()
+
+                def pump() -> None:
+                    assert process is not None and process.stdout is not None
+                    try:
+                        for line in iter(process.stdout.readline, ""):
+                            line_queue.put(line)
+                    finally:
+                        line_queue.put(None)
+
+                reader = threading.Thread(target=pump, daemon=True)
+                reader.start()
+                while True:
+                    reporter.check()
+                    try:
+                        item = line_queue.get(timeout=0.2)
+                    except queue.Empty:
+                        if process.poll() is not None:
+                            break
+                        continue
+                    if item is None:
+                        break
+                    log_handle.write(item)
+                    log_handle.flush()
+                    line = item.rstrip()
+                    if line:
+                        tail.append(line)
+                        if len(tail) > 80:
+                            tail.pop(0)
+                        lowered = line.lower()
+                        for keyword, (progress, stage, message) in STAGE_KEYWORDS:
+                            if keyword in lowered:
+                                reporter.update(progress, stage, message)
+                                break
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    self._terminate(process)
+                    raise EngineRunFailed(
+                        "官方 See-Through 脚本退出超时，已终止子进程",
+                        details={"tail": tail[-30:]},
+                    )
+                reporter.check()
+        finally:
+            # This runs for cancellation, timeout, log errors and parse errors.
+            if process is not None:
+                self._terminate(process)
+            if reader is not None:
+                reader.join(timeout=0.2)
+            if log_handle is not None:
+                log_handle.close()
+
+        assert process is not None
         if process.returncode != 0:
             raise EngineRunFailed(
                 "官方 See-Through 脚本执行失败",
                 details={"returncode": process.returncode, "tail": tail[-30:]},
             )
 
+        reporter.check()
         psd_path = self._find_psd(out_dir, input_path.stem)
         reporter.update(88, "psd_parse", f"读取 PSD: {psd_path.name}")
-        layers, depth_psd, canvas = self._read_psd(psd_path, layer_dir)
+        reporter.check()
+        layers, depth_psd, canvas = self._read_psd(psd_path, layer_dir, reporter=reporter)
+        reporter.check()
         if not layers:
             raise EngineRunFailed(
                 "官方 PSD 中没有可读取的像素图层",
@@ -214,9 +263,29 @@ class SeeThroughAdapter:
             "stdout_tail": tail[-20:],
         }
 
+    def _check_vram(self, resolution: int, mode: str) -> None:
+        required = required_vram_gib(resolution, mode)
+        try:
+            values = self._vram_probe()
+            total = float(values["total_gib"])
+            free = float(values["free_gib"])
+        except EngineRunFailed:
+            raise
+        except Exception as exc:  # noqa: BLE001 - probe boundary must fail closed
+            raise EngineRunFailed(
+                "显存探针返回无效数据；已拒绝启动真实引擎",
+                details={"error": str(exc), "hint": "检查 nvidia-smi 是否可用"},
+            ) from exc
+        if total < required or free < required:
+            raise EngineRunFailed(
+                f"显存不足：{mode} {resolution}px 需要 total/free 均不少于 {required:g}GiB，"
+                f"当前 total={total:.2f}GiB free={free:.2f}GiB",
+                details={"required_gib": required, "total_gib": total, "free_gib": free},
+            )
+
     def unload(self) -> dict:
-        # The official pipeline runs in a child process; nothing stays resident here.
-        return {"released": True, "mode": "subprocess", "state": "READY"}
+        # This cannot and must not claim to terminate an independently running child.
+        return {"released": True, "in_process_only": True, "mode": "subprocess", "state": "READY"}
 
     # ---------------------------------------------------------------- command
     @staticmethod
@@ -299,12 +368,14 @@ class SeeThroughAdapter:
         try:
             process.terminate()
             process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
+            return
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        try:
             process.kill()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
+            process.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
     @staticmethod
     def _find_psd(out_dir: Path, stem: str) -> Path:
@@ -319,12 +390,16 @@ class SeeThroughAdapter:
             )
         return max(candidates, key=lambda path: path.stat().st_mtime)
 
-    def _read_psd(self, psd_path: Path, layer_dir: Path) -> tuple[list[Layer], Path | None, tuple[int, int]]:
+    def _read_psd(self, psd_path: Path, layer_dir: Path, reporter: ProgressReporter | None = None) -> tuple[list[Layer], Path | None, tuple[int, int]]:
         depth_psd = psd_path.with_name(f"{psd_path.stem}_depth.psd")
         depth_map: dict[str, float] = {}
+        if reporter is not None:
+            reporter.check()
         if depth_psd.is_file():
-            depth_map = self._read_depth_psd(depth_psd)
-        parts = {}
+            depth_map = self._read_depth_psd(depth_psd, reporter=reporter)
+        if reporter is not None:
+            reporter.check()
+        parts: dict[str, Any] = {}
         info_path = Path(str(psd_path) + ".json")
         if info_path.is_file():
             try:
@@ -334,12 +409,23 @@ class SeeThroughAdapter:
                 parts = {}
 
         psd = PSDImage.open(str(psd_path))
+        if reporter is not None:
+            reporter.check()
         layers: list[Layer] = []
         index = 0
         for psd_layer in psd:
+            if reporter is not None:
+                reporter.check()
             if getattr(psd_layer, "kind", "") != "pixel":
                 continue
-            rgba = self._to_rgba(psd_layer.numpy())
+            raw = psd_layer.numpy()
+            if reporter is not None:
+                reporter.check()
+            if raw is None:
+                continue
+            rgba = self._to_rgba(raw)
+            if reporter is not None:
+                reporter.check()
             if rgba is None or int(rgba[..., 3].max()) == 0:
                 continue
             bbox = tuple(psd_layer.bbox)
@@ -363,6 +449,10 @@ class SeeThroughAdapter:
             layer.meta["source"] = "official-see-through-psd"
             layers.append(layer)
             index += 1
+            if reporter is not None:
+                reporter.check()
+        if reporter is not None:
+            reporter.check()
         return layers, depth_psd if depth_psd.is_file() else None, (int(psd.width), int(psd.height))
 
     @staticmethod
@@ -379,17 +469,29 @@ class SeeThroughAdapter:
         return np.clip(np.round(arr * 255.0), 0, 255).astype(np.uint8)
 
     @staticmethod
-    def _read_depth_psd(path: Path) -> dict[str, float]:
+    def _read_depth_psd(path: Path, reporter: ProgressReporter | None = None) -> dict[str, float]:
         out: dict[str, float] = {}
+        if reporter is not None:
+            reporter.check()
         psd = PSDImage.open(str(path))
+        if reporter is not None:
+            reporter.check()
         for psd_layer in psd:
+            if reporter is not None:
+                reporter.check()
             if getattr(psd_layer, "kind", "") != "pixel":
                 continue
             arr = psd_layer.numpy()
+            if reporter is not None:
+                reporter.check()
+            if arr is None:
+                continue
             if arr.ndim == 3:
                 arr = arr[..., 0]
             values = np.round(arr * 255.0).astype(np.uint8)
             nonzero = values[values > 0]
             if nonzero.size:
                 out[psd_layer.name] = float(np.median(nonzero)) / 255.0
+        if reporter is not None:
+            reporter.check()
         return out

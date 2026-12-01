@@ -14,7 +14,7 @@
 
 ## 2. 功能盘点（动手前源码复核，非照抄任务书）
 
-### 2.1 API 端点（`app/api.py`，前缀 `/api`，共 19 个）
+### 2.1 API 端点（`app/api.py`，前缀 `/api`，共 20 个）
 
 | 类 | 端点 | CLI 暴露 |
 |---|---|---|
@@ -84,7 +84,7 @@
 | composite | `composite export` | 依赖 job，无独立 submit；取消走 jobs cancel |
 | depth | `depth export` | 同上 |
 | export | `export run` | 同上 |
-| artifacts | `artifacts list/get` | 查询产物 |
+| artifacts | `artifacts run/list/get` | 查询产物（run 生成产物） |
 
 产物统一落 `results/`（CLI 路径），Web 路径仍落 `workspace/`。每命令独立进程——`model load` 不跨命令保持，这是 S3 常驻改造的动因。
 

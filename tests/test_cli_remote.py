@@ -140,3 +140,72 @@ def test_remote_drains_when_server_unreachable(tmp_path: Path) -> None:
     data = json.loads(proc.stdout)
     assert data["ok"] is True
     assert data["data"]["mode"] == "direct"
+
+
+def test_download_targets_reject_traversal_and_absolute_paths(tmp_path: Path) -> None:
+    for filename in ("../escape.png", "nested/escape.png", "/absolute.png", "..\\escape.png"):
+        with pytest.raises(rmt.RemoteError):
+            rmt.safe_download_target(tmp_path, filename, {".png"})
+    with pytest.raises(rmt.RemoteError):
+        rmt.artifact_target(tmp_path, "../../artifact", "png")
+    with pytest.raises(rmt.RemoteError):
+        rmt.artifact_target(tmp_path, "artifact", "exe")
+    assert rmt.artifact_target(tmp_path, "artifact-1", "png") == tmp_path / "artifact-1.png"
+
+
+def test_remote_layer_name_is_sanitized_and_download_is_atomic(tmp_path: Path, monkeypatch) -> None:
+    output = tmp_path / "out"
+    monkeypatch.setattr(rmt, "available", lambda base_url: True)
+    monkeypatch.setattr(rmt, "upload", lambda *args, **kwargs: {"upload_id": "u", "width": 64, "height": 64})
+    monkeypatch.setattr(rmt, "submit_job", lambda *args, **kwargs: {"job_id": "job-1"})
+    monkeypatch.setattr(rmt, "wait_job", lambda *args, **kwargs: {"status": "SUCCEEDED"})
+    monkeypatch.setattr(rmt, "layers", lambda *args: {"layers": [{"id": "layer-1", "order": 0, "name": "../../escape"}], "layers_version": 1})
+
+    def fake_layer_png(base_url, job_id, layer_id, target):
+        target.write_bytes(b"png")
+        return {"path": str(target), "bytes": 3}
+
+    monkeypatch.setattr(rmt, "layer_png", fake_layer_png)
+    result = rmt.run_action("http://unused", "layers", str(tmp_path / "input.png"), output_dir=output)
+    downloaded = Path(result["data"]["layers"][0]["path"])
+    assert downloaded.parent == output
+    assert downloaded.name == "00_escape.png"
+    assert downloaded.read_bytes() == b"png"
+    assert not list(output.glob("*.tmp"))
+
+
+def test_download_stream_failure_preserves_old_artifact(tmp_path: Path, monkeypatch) -> None:
+    target = rmt.safe_download_target(tmp_path, "artifact.png", {".png"})
+    target.write_bytes(b"old")
+
+    class BrokenResponse:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def iter_bytes(self, chunk_size):
+            yield b"partial"
+            raise OSError("connection lost")
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def stream(self, *args, **kwargs):
+            return BrokenResponse()
+
+    monkeypatch.setattr(rmt, "_client", lambda *args, **kwargs: FakeClient())
+    with pytest.raises(OSError, match="connection lost"):
+        rmt._download_stream("http://unused", "/api/artifacts/id", target)
+    assert target.read_bytes() == b"old"
+    assert not list(tmp_path.glob("*.tmp"))

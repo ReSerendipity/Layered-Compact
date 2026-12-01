@@ -26,7 +26,9 @@ async def lifespan(_: FastAPI):
     ensure_dirs()
     registry.refresh()
     yield
-    job_manager.shutdown(wait=False)
+    unfinished = job_manager.shutdown(wait=True, timeout=10.0)
+    if unfinished:
+        logger.warning("有界关闭后仍有任务未退出: %s", ", ".join(unfinished))
 
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)

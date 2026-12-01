@@ -22,6 +22,9 @@
 from __future__ import annotations
 
 import os
+import re
+import stat
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -29,6 +32,7 @@ from typing import Any, Callable
 import httpx
 
 from app.config import ROOT
+from app.pipeline.layers import safe_filename
 
 ProgressCb = Callable[[str, float], None]
 
@@ -175,27 +179,94 @@ def layers(base_url: str, job_id: str) -> dict[str, Any]:
         return _check(client.get(f"/api/jobs/{job_id}/layers"), "查询图层")
 
 
+def _reject_reparse(path: Path) -> None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    attributes = getattr(info, "st_file_attributes", 0)
+    if stat.S_ISLNK(info.st_mode) or attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
+        raise RemoteError(f"拒绝写入 reparse point: {path}")
+
+
+def safe_download_target(output_dir: str | Path, filename: str, allowed_extensions: set[str]) -> Path:
+    """Build a contained, non-reparse download path from an untrusted name."""
+    raw = Path(filename)
+    if raw.is_absolute() or not raw.name or any(part in ("", ".", "..") for part in raw.parts) or len(raw.parts) != 1:
+        raise RemoteError(f"非法下载文件名: {filename!r}")
+    if raw.suffix.lower() not in allowed_extensions:
+        raise RemoteError(f"不允许的下载扩展名: {raw.suffix}")
+    root = Path(output_dir).expanduser().resolve()
+    target = root / raw.name
+    try:
+        target.parent.resolve().relative_to(root)
+    except ValueError as exc:
+        raise RemoteError(f"下载目标越界: {target}") from exc
+    current = root
+    for part in target.relative_to(root).parts:
+        current = current / part
+        _reject_reparse(current)
+    return target
+
+
+def artifact_target(output_dir: str | Path, artifact_id: str, format_name: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", artifact_id or ""):
+        raise RemoteError("非法 artifact_id")
+    extensions = {"png": ".png", "psd": ".psd"}
+    if format_name not in extensions:
+        raise RemoteError(f"不支持的 artifact 格式: {format_name}")
+    return safe_download_target(output_dir, f"{artifact_id}{extensions[format_name]}", {extensions[format_name]})
+
+
 def _download_stream(base_url: str, url: str, target: Path) -> dict[str, Any]:
-    """大产物流式下载（PSD 可达 MB 级），不整块读进内存。"""
+    """Stream to a unique no-follow temporary file, then atomically publish it."""
+    target = Path(target)
+    _reject_reparse(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    with _client(base_url, timeout=120.0) as client:
-        with client.stream("GET", url) as resp:
-            if resp.status_code >= 400:
-                raise RemoteError(f"下载失败 HTTP {resp.status_code}: {url}")
-            with open(target, "wb") as fh:
-                for chunk in resp.iter_bytes(chunk_size=64 * 1024):
-                    fh.write(chunk)
+    _reject_reparse(target.parent)
+    fd, raw_tmp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    tmp = Path(raw_tmp)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            with _client(base_url, timeout=120.0) as client:
+                with client.stream("GET", url) as resp:
+                    if resp.status_code >= 400:
+                        raise RemoteError(f"下载失败 HTTP {resp.status_code}: {url}")
+                    for chunk in resp.iter_bytes(chunk_size=64 * 1024):
+                        fh.write(chunk)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
     return {"path": str(target), "bytes": target.stat().st_size}
 
 
-def export_asset(base_url: str, job_id: str, fmt: str, target: Path) -> dict[str, Any]:
+def export_asset(
+    base_url: str,
+    job_id: str,
+    fmt: str,
+    target: Path | None = None,
+    *,
+    output_dir: Path | None = None,
+) -> dict[str, Any]:
     """PNG/PSD 导出：POST /export 拿 artifact，再流式 GET /artifacts/{id}。"""
+    if fmt not in {"png", "psd"}:
+        raise RemoteError(f"不支持的导出格式: {fmt}")
     with _client(base_url) as client:
         data = _check(client.post(f"/api/jobs/{job_id}/export", json={"format": fmt}), "导出")
     artifact = data.get("artifact") or {}
     artifact_id = artifact.get("artifact_id")
     if not artifact_id:
         raise RemoteError("导出未返回 artifact_id")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", str(artifact_id)):
+        raise RemoteError("非法 artifact_id")
+    if output_dir is not None:
+        target = artifact_target(output_dir, str(artifact_id), fmt)
+    elif target is not None:
+        target = safe_download_target(target.parent, target.name, {f".{fmt}"})
+    else:
+        raise RemoteError("导出缺少输出目录")
     result = _download_stream(base_url, f"/api/artifacts/{artifact_id}", target)
     result.update({"format": fmt, "demo": bool(artifact.get("filename", "").startswith("DEMO_"))})
     return result
@@ -239,30 +310,31 @@ def run_action(
     if job.get("status") != "SUCCEEDED":
         raise RemoteError(f"任务未成功: {job.get('status')}（降级路径 3）")
     output_dir.mkdir(parents=True, exist_ok=True)
-    stem = Path(image).stem
+    stem = safe_filename(Path(image).stem, "image")
+    job_part = safe_filename(str(job_id), "job")[:12]
     if action == "layers":
         layer_data = layers(base_url, job_id)
         items = []
         for layer in layer_data.get("layers", []):
-            target = output_dir / f"{layer['order']:02d}_{layer['name']}.png"
+            order = int(layer["order"])
+            name = safe_filename(str(layer.get("name", "layer")))
+            target = safe_download_target(output_dir, f"{order:02d}_{name}.png", {".png"})
             layer_png(base_url, job_id, layer["id"], target)
             items.append({**layer, "path": str(target)})
         return {"job": job, "mode": "remote", "data": {"layers": items, "layers_version": layer_data.get("layers_version")}}
     if action == "composite":
-        target = output_dir / f"{stem}_composite_{job_id[:8]}.png"
+        target = safe_download_target(output_dir, f"{stem}_composite_{job_part}.png", {".png"})
         result = composite_png(base_url, job_id, target)
         return {"job": job, "mode": "remote", "data": result}
     if action == "depth":
-        target = output_dir / f"{stem}_depth_{job_id[:8]}.png"
+        target = safe_download_target(output_dir, f"{stem}_depth_{job_part}.png", {".png"})
         result = depth_png(base_url, job_id, target)
         return {"job": job, "mode": "remote", "data": result}
     if action == "export":
-        target = output_dir / f"{stem}_layered_{job_id[:8]}.{fmt}"
-        result = export_asset(base_url, job_id, fmt, target)
+        result = export_asset(base_url, job_id, fmt, output_dir=output_dir)
         return {"job": job, "mode": "remote", "data": result}
     if action == "artifacts":
-        target = output_dir / f"{stem}_layered_{job_id[:8]}.png"
-        result = export_asset(base_url, job_id, "png", target)
+        result = export_asset(base_url, job_id, "png", output_dir=output_dir)
         return {"job": job, "mode": "remote", "data": {"artifacts": [result]}}
     raise RemoteError(f"未知远程动作: {action}")
 
@@ -271,6 +343,7 @@ __all__ = [
     "PORT_FILES",
     "SERVER_ENV",
     "RemoteError",
+    "artifact_target",
     "available",
     "composite_png",
     "depth_png",
@@ -280,6 +353,7 @@ __all__ = [
     "layers",
     "probe",
     "run_action",
+    "safe_download_target",
     "submit_job",
     "upload",
     "wait_job",

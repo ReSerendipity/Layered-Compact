@@ -229,7 +229,7 @@ Command:
 
 ```powershell
 .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8875
-C:/Users/Doro/APP/repository/VOSR2-Flash/.venv/Scripts/python.exe scripts/browser_real.py `
+.venv\Scripts\python.exe scripts/browser_real.py `
   --base-url http://127.0.0.1:8875 `
   --input results\real-20261125-092906\input_test_image.png `
   --output-dir results\browser-real-<ts> --timeout 1800
@@ -367,3 +367,34 @@ attempted in R5-A.
 - NF4 quantized path (pre-quantized weights + bitsandbytes missing).
 - block swap real 8GB run (command and script presence only).
 - No weight download and no Adobe Photoshop comparison in this phase.
+
+## 11. 本轮批量续跑改动验收
+
+验收日期：2026-11-28（UTC+8）。代码基线 `5b4be93` 之上的未提交工作区改动。
+
+### 11.1 已执行验收
+
+| 检查 | 命令 | 结果 |
+|---|---|---|
+| Python 全量测试 | `.venv\Scripts\python.exe -m pytest -q` | **181 collected，181 passed，exit 0**；1 个既有 Starlette/httpx 弃用警告 |
+| Ruff | `.venv\Scripts\python.exe -m ruff check .` | **通过，exit 0** |
+| mypy | `$env:PYTHONUTF8='1'; .venv\Scripts\python.exe -m mypy app/integrated_app` | **5 个源文件无问题，exit 0** |
+| HTTP DEMO 冒烟 | `.venv\Scripts\python.exe scripts\dev_smoke.py` | **10/10 true，exit 0**；含上传、DEMO 任务、PNG、PSD reopen、unload |
+| 真实 CLI 批量续跑 | 临时目录内 3 个输入（含同 stem PNG/JPEG），DEMO 模式连续执行两轮，第二轮 `--resume` | 首轮 **3 succeeded / 0 failed**；第二轮 **3 succeeded / 0 failed / 3 resumed**；产物 3 个且 mtime 未变化 |
+| 补丁格式 | `git diff --check` | **通过** |
+
+CLI 验收使用临时输入、临时 workspace 与临时输出目录，不读取或修改用户历史产物。批量锁冲突、A→B→恢复 A、损坏产物后继续后续项、重试上限、参数归一化、跨进程引擎锁、显存不足硬失败、PSD 像素篡改与损坏文件等均由自动化测试覆盖。
+
+### 11.2 自动化验收边界
+
+- DEMO/fake/temp 自动化覆盖持久 JSON 清单、批量状态机、稳定 `item_key`、瞬态错误有界重试、重启恢复、跨进程 `engine.lock` 与 batch 锁、显存门禁顺序、artifact sidecar 哈希一致性、PSD 全层像素校验和唯一 artifact 原子导出。
+- 测试不启动真实模型；真实 See-Through 的 512 历史证据仍以 §8–§9 为准，本轮不新增真实推理结论。
+- 桌面 Rust 代码本轮未修改，未重复运行断点前的 38 项 Rust 基线测试。
+
+### 11.3 未验证边界
+
+- **真实 See-Through 模型未验证**：本小节不新增任何真实推理、1280、NF4 或 block swap 结论。
+- **Tauri/Web UI 未验证**：批量续跑改动没有桌面端或浏览器端实机验收结论。
+- **Photoshop 未验证**：artifact/PSD 哈希与 reopen 检查不等同于 Photoshop 像素级验收。
+- **强制进程退出未验证**：shutdown 会请求取消并有界等待，返回未完成 job ID；不保证强制终止卡在不可中断调用中的非 daemon worker 线程。
+- **上传解析前限额与 CSRF 未加固**：本轮保留本地单用户边界，未引入 ASGI 请求体配额或鉴权协议变更。

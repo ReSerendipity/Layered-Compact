@@ -6,6 +6,7 @@ import time
 import traceback
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -169,6 +170,27 @@ class JobManager:
                 job.finished_at = utc_now()
         return job
 
+    def cancel_all(self) -> list[str]:
+        """Request cancellation of every non-terminal job and return their ids."""
+        cancelled: list[str] = []
+        with self._lock:
+            jobs = list(self._jobs.values())
+        for job in jobs:
+            with job.lock:
+                if job.status in TERMINAL:
+                    continue
+                job.cancel_event.set()
+                job.message = "正在取消…"
+                queued = job.status == "QUEUED"
+                cancelled.append(job.id)
+            if queued and job.future is not None and job.future.cancel():
+                with job.lock:
+                    job.status = "CANCELLED"
+                    job.stage = "cancelled"
+                    job.message = "任务在排队阶段被取消"
+                    job.finished_at = utc_now()
+        return cancelled
+
     def _execute(self, job: Job) -> None:
         if job.cancel_event.is_set():
             self._finish(job, "CANCELLED", "cancelled", "任务在启动前被取消")
@@ -184,6 +206,7 @@ class JobManager:
         reporter = ProgressReporter(job, deadline)
         try:
             self._runner(job, reporter)
+            reporter.check()
             if job.cancel_event.is_set():
                 self._finish(job, "CANCELLED", "cancelled", "任务被取消")
             else:
@@ -258,5 +281,21 @@ class JobManager:
             job.layers_version += 1
             return job.layers
 
-    def shutdown(self, wait: bool = True) -> None:
-        self._executor.shutdown(wait=wait, cancel_futures=True)
+    def shutdown(self, wait: bool = True, timeout: float | None = 10.0) -> list[str]:
+        """Cancel active work and wait only up to ``timeout`` seconds.
+
+        The returned ids are jobs whose worker threads have not finished.  This
+        is a bounded wait only: it does not guarantee forced termination of
+        non-daemon worker threads.  A subsequent call is safe;
+        ``ThreadPoolExecutor`` permits repeated shutdown.
+        """
+        self.cancel_all()
+        self._executor.shutdown(wait=False, cancel_futures=True)
+        with self._lock:
+            jobs = list(self._jobs.values())
+        futures = [job.future for job in jobs if job.future is not None]
+        if wait and futures:
+            _, unfinished = wait_futures(futures, timeout=max(0.0, timeout or 0.0))
+            remaining = {id(future) for future in unfinished}
+            return [job.id for job in jobs if job.future is not None and id(job.future) in remaining]
+        return [job.id for job in jobs if job.future is not None and not job.future.done()]

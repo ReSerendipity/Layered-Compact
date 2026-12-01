@@ -62,7 +62,7 @@
 |---|---|---|---|
 | 6 GB | **不可行/不承诺** | 官方最低支持 8 GB；6 GB 需降分辨率且未验证 | 估算 |
 | 8 GB | 可跑，慢 | 官方 README：NF4 量化或 block swap bf16 约 8 GB 峰值 @1280 | 官方声明 |
-| 12 GB | 紧，可跑 | 官方 README：默认 bf16 12–16 GB；开 `--group_offload` 峰值约 10 GB（约 1.5× 慢）。第三方 RTX 5090 实测 group_offload reserved 7.31 GB、总耗时 385s（约 2.8× 慢） | 官方声明 + 第三方实测；“12GB 紧”仍是待实机验证假设 |
+| 12 GB | 本项目仅在 512 / `--group_offload` 实测可跑；1280 未验证 | 本项目 512 实测峰值 10.4 GB、340 s；官方 README：默认 bf16 12–16 GB、`--group_offload` 峰值约 10 GB；第三方 RTX 5090 group_offload reserved 7.31 GB、385 s | 项目实测（仅 512 / group_offload）+ 官方声明 + 第三方实测 |
 | 16 GB | 相对稳，待实机 | 官方默认 bf16 12–16 GB；第三方 @1280 不开 offload 最低约 16 GB（LayerDiff reserved 13.69 GB + Marigold 2.49 GB） | 官方声明 + 第三方实测；“16GB 稳”仍需实机验证 |
 | 24 GB | 舒适 | 第三方：@2048 LayerDiff reserved 22.56 GB、Marigold 2.59 GB，最低约 24 GB | 第三方实测 |
 
@@ -70,8 +70,9 @@
 
 - 官方 README 没有披露测试卡型，因此不把官方数值标成“官方实测”，只标“官方声明”。
 - 第三方实测来自 ComfyUI-See-through 的 RTX 5090 benchmark：https://github.com/jtydhr88/ComfyUI-See-through ，以及 https://lilting.ch/en/articles/see-through-anime-layer-decomposition 。
-- **本项目没有 GPU 实机数据**；上表是上游证据，不是本项目实测。首版只验证了 CPU 上的 DEMO/PSD 链路。
-- 12 GB 与 16 GB 的“可跑/稳”是待验证假设，不是承诺。
+- **本项目唯一的真实 GPU 证据是 2026-11-25 的 512 / `--group_offload` 运行**：RTX 5070 Ti Laptop 12GB，峰值 10.4 GB，16 层 PSD；不能外推为 1280 通过。
+- **1280、NF4 与 block swap 均未在本项目真实验证**；表中对应档位只能视为官方声明或第三方证据。1024/768 也未做真实回归。
+- 16 GB 的“相对稳”仍是待实机验证假设，不是承诺。
 
 ## 4. 下载与目录布局（用户自行执行）
 
@@ -122,6 +123,16 @@ $env:LAYERED_SEETHROUGH_PYTHON = "C:\path\to\see-through\.venv\Scripts\python.ex
 
 官方脚本以 `utils.*` 引用 `common/` 下的模块；适配器会为子进程注入 `PYTHONPATH=<repo>/common`，因此不依赖该环境里 `live2d_common` 的 editable 安装。每次任务的官方脚本 stdout 会写入任务目录的 `engine_out/engine.log`。
 
+### 4.4 依赖与资产边界
+
+| 层 | 依赖来源 | 职责 |
+|---|---|---|
+| 项目后端 | 根目录 `requirements.txt` 与项目 `.venv` | FastAPI、图像/PSD、测试等轻量依赖；不安装 torch、diffusers 或 transformers |
+| 官方推理 | `external/see-through/` 内的 requirements 与独立 `.venv` | PyTorch/CUDA、diffusers、transformers、bitsandbytes 等重依赖，只供官方推理脚本使用 |
+| 桌面壳 | `desktop/package.json`、`desktop/src-tauri/Cargo.toml` 及对应 lockfile | Tauri/Rust 与桌面前端构建依赖；不并入任一 Python 环境 |
+
+`external/see-through/` 官方代码和 `models/` 模型权重应按只读资产管理：不 vendor、不改写上游代码，也不原地修改权重。缓存、日志、上传、任务状态和输出应写入用户可写的 `workspace/`、`results/`、`--output-dir` 指定目录或用户自定义目录。现有 `LAYERED_*` 环境变量路径覆盖继续保留，用于把官方代码、解释器、权重和工作区指向用户指定位置。
+
 ## 5. 环境变量
 
 | 变量 | 默认 | 用途 |
@@ -136,6 +147,7 @@ $env:LAYERED_SEETHROUGH_PYTHON = "C:\path\to\see-through\.venv\Scripts\python.ex
 | `LAYERED_LAMA_CKPT` | 未设置 | 可选；显式指定 LaMa `lama_large_512px.ckpt`，不设则查 torch.hub 缓存 |
 | `LAYERED_QWEN_LAYERED_PATH` | `models/qwen-image-layered` | 仅比较，不接入 |
 | `LAYERED_WORKSPACE` | `workspace` | 上传/任务/产物目录 |
+| `LAYERED_ENGINE_LOCK` | Windows `%LOCALAPPDATA%\Layered-Compact\engine.lock`；其他平台 `$XDG_STATE_HOME/layered-compact/engine.lock` 或 `~/.local/state/layered-compact/engine.lock` | 真实推理跨进程锁；默认按用户隔离，不随 workspace 改变 |
 | `LAYERED_CONFIG` | `config/models.yaml` | 模型清单 |
 
 ## 6. 官方低显存模式

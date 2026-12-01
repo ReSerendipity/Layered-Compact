@@ -10,6 +10,8 @@ from PIL import Image, ImageDraw
 
 _TMP_WORKSPACE = tempfile.mkdtemp(prefix="layered_test_ws_")
 os.environ["LAYERED_WORKSPACE"] = _TMP_WORKSPACE
+os.environ["LAYERED_ENGINE_LOCK"] = os.path.join(_TMP_WORKSPACE, ".engine.lock")
+os.environ["LAYERED_CLI_RESULTS"] = os.path.join(_TMP_WORKSPACE, "cli-results")
 # Point every model path at a temporary, empty location so the suite asserts the
 # NOT_READY contract even on a machine that has real weights under models/.
 _EMPTY = os.path.join(_TMP_WORKSPACE, "no-models")

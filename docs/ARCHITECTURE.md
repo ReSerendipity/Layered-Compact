@@ -1,24 +1,45 @@
 # Architecture
 
-Layered-Compact is a single-user local web workbench.  It deliberately keeps
-the heavy model runtime outside the FastAPI process: the official
-See-Through pipeline runs in a child Python interpreter, and the web process
+Layered-Compact is a single-user local workbench with three distinct code
+layers.  `app/` is the business backend: FastAPI, `JobManager`, job/layer/PSD
+logic, and the official-engine adapter.  `desktop/` is the Tauri shell: it
+owns the desktop process, local port selection, Python child-process
+lifecycle, and window.  `external/see-through/` is the official inference
+code plus its separate heavyweight Python environment.  `models/`,
+`workspace/`, and `results/` are data or generated state, not additional
+code layers.
+
+The heavy model runtime stays outside the FastAPI process: the official
+See-Through pipeline runs in a child Python interpreter, while the backend
 only orchestrates, parses the resulting PSD, and serves the UI/artifacts.
 
 ## 1. Runtime shape
 
+Desktop startup follows this order:
+
 ```text
-Browser (127.0.0.1:8765)
+Tauri main
+  -> PythonProcess
+  -> desktop_launch.py
+  -> FastAPI app
+  -> JobManager
+  -> official See-Through child process
+```
+
+The resulting runtime is:
+
+```text
+Tauri window / Browser (127.0.0.1:<selected-port>)
         │
         ▼
 FastAPI app (app/main.py, app/api.py)
         │  upload / job / layer / export
         ▼
 JobManager (app/pipeline/jobs.py)
-        │  one worker thread, FIFO
+        │  single-worker executor, FIFO
         ├── DEMO runner ── app/pipeline/demo.py
         └── See-Through runner ── app/pipeline/runner.py
-                    │ subprocess
+                    │ subprocess, guarded by engine.lock
                     ▼
         Official see-through repo + separate Python env
         inference/scripts/inference_psd*.py
@@ -31,9 +52,11 @@ JobManager (app/pipeline/jobs.py)
 
 The project `.venv` intentionally contains only lightweight web/image/test
 dependencies.  PyTorch, diffusers, transformers and the official repo are a
-separate user-managed environment.  This prevents a 2.5GB torch install and
-CUDA wheels from contaminating the workbench and keeps the no-weight path
-runnable on CPU.
+separate user-managed environment under `external/see-through/`.  Tauri uses
+its own Rust and Node dependency manifests under `desktop/`; those
+dependencies are not installed into either Python environment.  This keeps
+the no-weight backend path runnable on CPU and prevents CUDA wheels from
+contaminating the workbench environment.
 
 ## 2. Modules
 
@@ -53,6 +76,10 @@ runnable on CPU.
 | `app/api.py` | HTTP routes and upload/artifact registries |
 | `app/main.py` | FastAPI entry, exception handlers, static mount, `GET /` |
 | `app/static/*` | Dark two-column UI |
+| `desktop/src-tauri/src/main.rs` | Tauri entry and desktop-shell wiring |
+| `desktop/src-tauri/src/python_process.rs` | Python backend child-process lifecycle |
+| `desktop/src-tauri/src/port_manager.rs` | Local backend port selection |
+| `desktop/src-tauri/src/window.rs` | Desktop window creation and navigation |
 | `scripts/dev_smoke.py` | Starts real uvicorn, exercises API end-to-end, shuts down |
 
 ## 3. Job lifecycle
@@ -64,7 +91,8 @@ submit() -> QUEUED -> RUNNING -> SUCCEEDED
                        │  └── TIMEOUT (timeout_s exceeded)
 ```
 
-- A single worker thread serializes jobs; `queue.Queue` is FIFO.
+- A single-worker `ThreadPoolExecutor` serializes jobs in FIFO order; the
+  batch coordinator does not add a second GPU execution pool.
 - `ProgressReporter.update(percent, stage, message)` is thread-safe.
 - `ProgressReporter.check()` raises `JobCancelled`/`JobTimeout` at stage
   boundaries.  The See-Through adapter calls it while reading child stdout,
@@ -74,6 +102,48 @@ submit() -> QUEUED -> RUNNING -> SUCCEEDED
   a `SUCCEEDED` job; otherwise `JOB_NOT_EDITABLE` (409).
 - The worker writes all job state under `workspace/jobs/<job_id>/`; artifacts
   go to `workspace/artifacts/<job_id>/`.
+
+### 3.1 Persistent CLI batch state machine (Scheme A)
+
+The serial CLI batch uses a persistent JSON manifest with these item states:
+
+| State | Meaning |
+|---|---|
+| `QUEUED` | Item is persisted and waiting for its turn. |
+| `RUNNING` | Item owns the active execution slot. |
+| `RETRY_WAIT` | A transient failure is eligible for another bounded attempt. |
+| `INTERRUPTED` | The previous process stopped before the item reached a terminal state. |
+| `SUCCEEDED` | Execution completed and the artifact/sidecar integrity check passed. |
+| `FAILED` | A non-transient error occurred or the retry budget was exhausted. |
+| `CANCELLED` | The item was cancelled before successful completion. |
+
+Manifest and `latest.json` updates are published by atomic JSON replacement,
+so a restart cannot expose a partially written manifest as valid state.  Each
+item has a stable `item_key` persisted in the manifest; it identifies the
+logical input plus effective parameters, not merely a display filename or
+stem.  A changed input or changed effective parameters must not reuse an old
+success.
+
+Only transient errors may enter `RETRY_WAIT`, and retries are bounded by
+`--max-attempts`.  Deterministic validation, missing-capability, and artifact
+integrity failures are terminal rather than retryable.  On restart, items
+left in a non-terminal running state are recovered as `INTERRUPTED` and can
+be requeued by `--resume`; terminal successes are reused only when the
+artifact and its sidecar hashes still match.
+
+Official-engine execution is serialized across processes with a user-level
+`engine.lock` (`LAYERED_ENGINE_LOCK` can override it), so changing
+`LAYERED_WORKSPACE` does not create an independent GPU lane.  The VRAM gate is
+evaluated after the lock is acquired and immediately before the official child
+process starts, so a process that waited for the lock does not rely on a stale
+pre-wait memory reading.
+
+Batch manifests have a separate per-output-directory (or per-state-file) lock.
+It covers manifest recovery and the complete read-modify-write batch loop; the
+lock order is always batch lock first, engine lock second.  Shutdown requests
+cancellation and waits for a bounded interval, then reports unfinished job IDs;
+it does not claim to forcibly terminate a non-daemon worker thread stuck in an
+uninterruptible call.
 
 ## 4. Preflight and model honesty
 
@@ -152,11 +222,15 @@ pipeline/PSD test fixture, not a model result.
 - layer count and names;
 - per-layer bbox;
 - visibility flags;
-- alpha channel exists and is not fully opaque (transparent pixels exist);
+- every layer has a raw alpha channel, and its alpha pixels equal the source;
+- every layer's full RGBA pixels equal the resized source, including hidden layers;
 - composite sample agreement ≤2/255.
 
-If any check fails, the API deletes the PSD and returns 500
-`PSD_VERIFY_FAILED`; it never presents an unverified PSD as success.
+If any check fails, the API removes only the current attempt's temporary file
+and returns 500 `PSD_VERIFY_FAILED`; previously published artifacts are never
+deleted or overwritten.  For persistent CLI batch items, `SUCCEEDED`
+additionally requires the artifact and its sidecar to record matching hashes;
+a missing or mismatched sidecar is not a reusable success.
 
 Important implementation note: a probe on psd-tools 1.27.0 showed that
 `PSDImage.new(mode="RGB")` reopens with all layer alpha = 1 (opaque).  The

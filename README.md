@@ -24,7 +24,8 @@
 - 合成 PNG；PSD 导出后自动 reopen，做画布、层数、名称、bbox、可见性、alpha、透明像素、合成采样共 10 项断言。
 - 参数面板（分辨率、步数、seed、低显存档、深度分辨率、TBLR 拆分、超时）、任务进度、取消、超时、显存/进程释放接口。
 - DEMO 模式：7 个程序化图层，全部 `DEMO_` 前缀 + 画面水印 + `X-Layered-Demo: true` 响应头，不冒充真实拆层。
-- 任务队列单 worker 串行执行，避免两个大模型任务同时抢占显存。
+- 任务队列单 worker 串行执行；真实引擎另用跨进程锁与拿锁后的显存门禁，避免多个 CLI/API 进程同时抢占 GPU。
+- CLI 已有串行 `batch`；方案 A 在现有执行路径上增加持久 JSON 批量清单、有界重试、断点续跑与跨进程引擎锁。
 
 ## 3. 快速开始（无需权重）
 
@@ -103,13 +104,13 @@ external\see-through\.venv\Scripts\python.exe scripts\run_seethrough_real.py `
 | 16 GB | 相对稳、待实机 | 官方 bf16 12–16GB；第三方 @1280 约 16GB 最低 | 官方声明 + 第三方实测 |
 | 24 GB | 舒适 | 第三方 @2048 reserved 22.56GB + Marigold 2.59GB | 第三方实测 |
 
-官方 README 未披露测试卡型，因此不标“官方实测”。详细来源、第三方链接和待验证项见 `docs/MODELS.md`。12GB/16GB 的“稳”是假设，不是本项目实测结论。
+官方 README 未披露测试卡型，因此不标“官方实测”。详细来源、第三方链接和待验证项见 `docs/MODELS.md`。12GB 档仅有 512 / `--group_offload` 项目实测；12GB/1280 与 16GB 的“稳”仍是假设，不是本项目实测结论。
 
 ## 6. 目录结构
 
 ```text
 Layered-Compact/
-  app/
+  app/                     # 业务后端：FastAPI、JobManager、任务/图层/PSD、官方引擎适配
     api.py                 # HTTP 路由、上传、图层编辑、导出
     main.py                # FastAPI 入口，只由 run 脚本绑定 127.0.0.1
     config.py              # 路径、上限、模型清单加载
@@ -126,17 +127,25 @@ Layered-Compact/
       jobs.py              # 队列、进度、取消、超时、图层编辑
       runner.py            # DEMO / 真实 runner
     static/                # index.html / style.css / app.js
+  desktop/                 # Tauri 进程/端口/窗口壳，不承载模型业务
+    src/                   # 桌面壳前端与 bridge
+    src-tauri/             # Rust/Tauri：PythonProcess、端口、窗口、健康检查、updater
+  external/
+    see-through/           # 官方推理代码 + 独立重依赖环境（用户自备）
   config/models.yaml       # 模型 URL、许可、体积、环境变量、预设
   docs/MODELS.md           # 代码许可 vs 权重许可
   docs/ARCHITECTURE.md     # 模块与 API
   docs/VERIFICATION.md     # 测试与冒烟记录
   scripts/dev_smoke.py     # 开发模式冒烟
-  tests/                   # pytest：63 个测试
-  workspace/               # 运行时上传/任务/产物（git 忽略）
-  models/                  # 用户自行下载权重（git 忽略，不存在）
-  external/                # 用户自行克隆官方仓库（git 忽略）
+  tests/                   # pytest；数量以实际收集为准
+  models/                  # 数据：用户自行下载的模型权重（git 忽略）
+  workspace/               # 数据：运行时上传/任务/产物（git 忽略）
+  results/                 # 数据：CLI/真实推理输出；批量清单默认在其 .layered-batch/ 下
+  reports/                 # 数据：测试/验收报告产物（git 忽略）
+  backups/                 # 历史备份快照（git 忽略）
 ```
 
+代码职责分三层：`app/` 是业务后端，`desktop/` 是 Tauri 进程、端口与窗口壳，`external/see-through/` 是官方推理代码及其独立重依赖环境。`models/`、`workspace/`、`results/` 及 `--output-dir` 指定目录是权重或运行数据，不是三层代码。
 ## 7. API 摘要
 
 | 方法/路径 | 用途 |
@@ -165,13 +174,13 @@ Layered-Compact/
 .venv\Scripts\python.exe scripts\dev_smoke.py
 ```
 
-首版实测：63 个测试通过；开发模式冒烟 10/10 通过（真实 uvicorn + 上传 + DEMO 任务 + 合成 PNG + PSD reopen + unload）。新增测试覆盖 512/768/1024/1280 参数 schema 与 argv 贯通、TBLR 开关、四种低显存模式的官方参数白名单、可选能力缺失原因与核心门禁隔离；这些测试全部无权重、无子进程。详见 `docs/VERIFICATION.md`。
+自动化测试数量以 `pytest` 实际收集为准，不在文档中硬编码；本轮批量续跑改动的最终命令、收集数与结果见 `docs/VERIFICATION.md` §11。开发模式冒烟覆盖真实 uvicorn、上传、DEMO 任务、合成 PNG、PSD reopen 与 unload；参数 schema、官方 argv 白名单和可选能力门禁测试继续保持无权重、无真实子进程。
 
 浏览器验收脚本（`--prepare-only` 只验证 NOT_READY 语义；真实阶段按 `--resolution` 选择档位）：
 
 ```powershell
 # 准备阶段（要求开发/无权重 NOT_READY 环境）
-C:\Users\Doro\APP\repository\VOSR2-Flash\.venv\Scripts\python.exe scripts\browser_real.py --base-url http://127.0.0.1:8875 --prepare-only
+.venv\Scripts\python.exe scripts\browser_real.py --base-url http://127.0.0.1:8875 --prepare-only
 # 真实阶段；非 512 档位会先查显存门槛，缺档位直接 exit 2
 ... scripts\browser_real.py --base-url http://127.0.0.1:8875 --resolution 1024 --timeout 1800
 ```
@@ -203,9 +212,9 @@ PSD 验证使用 `psd-tools` 1.27.0 的 `PSDImage.new(mode="RGBA")`，因为 `mo
 - 真实 See-Through 只在本机 512 / `--group_offload` 验证；1024/1280 未真实回归。非 512 的浏览器验收脚本会按档位检查显存（512→10.5GiB、768→11.5、1024→14、1280→16，后三档为估算/官方上界），不足直接退出 2，不冒充实测通过。
 - TBLR 缺 LaMa checkpoint、SAM 缺权重与运行时、NF4 缺预量化权重与 bitsandbytes：这些是可选项，`/api/models` 会如实标注，请求时返回 409，不影响核心 `READY`/`NOT_READY` 判定。
 - 6GB 无官方支持路径，不承诺。
-- 12GB/16GB 是上游证据 + 待实机验证，不是本项目实测。
+- 12GB 仅有 512 / `--group_offload` 项目实测；12GB/1280 与 16GB 仍是上游证据 + 待实机验证。
 - 参考图仅视觉对照，不参与条件生成。
-- 单任务单图；没有批量队列、撤销栈、多人协作。
+- 单任务单图；CLI 已有串行 `batch`，方案 A 新增持久清单、有界重试与断点续跑；不支持并发 GPU 推理、撤销栈、多人协作。
 - 真实推理依赖用户自备官方仓库与独立 Python 环境；本项目的 `/api/system/status` 在未安装 torch 时只返回 `torch 未安装`，不伪造 GPU 信息。
 - PSD 只保证 psd-tools 可 reopen 和结构断言，不保证与 Photoshop 完全一致。
 
@@ -224,8 +233,14 @@ layered composite export -i photo.png --json
 layered depth export -i photo.png --json
 layered export run -i photo.png --format psd --json
 layered artifacts run -i photo.png --json
-layered batch run -i photos\ --json
+
+# 串行批量：方案 A 持久清单 + 有界重试 + 断点续跑
+layered batch run -i photos\ --resume --max-attempts 3 --json
+# 可选：显式指定清单路径
+layered batch run -i photos\ --resume --max-attempts 3 --state-file state\batch.json --json
 ```
+
+批量清单默认写入 `<output-dir>/.layered-batch/<batch_id>.json`；未指定 `--output-dir` 时为 `results/.layered-batch/<batch_id>.json`，并更新同目录 `latest.json`。清单读改写受独立跨进程锁保护，同一输出目录不能并发执行两个批次。`--state-file` 可选，用于显式指定清单路径。`--resume` 从持久清单恢复，`--max-attempts 3` 限制瞬态错误的重试次数。恢复时不会仅凭相同 stem 跳过条目，也不会在输入或有效参数变化后复用旧结果；只有产物与 artifact sidecar 的哈希一致时才视为可复用成功。
 
 契约：`--json` 任意位置生效（stdout 只有一行 `Result` 信封，日志走 stderr）；退出码 0 成功 /
 1 业务错误 / 2 用法错误 / 3 未就绪；产物落 `results/<job_id>/`。运维子命令：
@@ -233,7 +248,7 @@ layered batch run -i photos\ --json
 
 复用常驻服务：`--server http://127.0.0.1:<port>` 或环境变量 `LAYERED_CLI_SERVER`，
 否则自动读项目根 `.server_port`（桌面壳启动时写入）；`--no-remote` 强制直调。
-HTTP 路径只省服务启动、提供 `jobs list/show/cancel` 跨命令共享，**不省每任务 9.5GB/3.1GB 权重加载**（方案 B）。
+HTTP 路径只省服务启动、提供 `jobs list/show/cancel` 跨命令共享，**不省每任务 9.5GB/3.1GB 权重加载**（既有常驻服务方案）。
 
 可选能力缺失时 CLI 在 0 秒拦截、退出码 3 + `OPTIONAL_CAPABILITY_UNAVAILABLE` + 安装指引
 （TBLR 缺 LaMa、NF4 缺 bitsandbytes/预量化权重、SAM 无请求开关仅预检）；

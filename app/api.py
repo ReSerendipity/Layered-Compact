@@ -1,9 +1,12 @@
 """HTTP API for the local Layered-Compact workbench."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
 import io
+import os
+import tempfile
 import threading
 import uuid
 from dataclasses import dataclass
@@ -196,7 +199,8 @@ def _register_artifact(
     )
     with _state_lock:
         _artifacts[record.id] = record
-    job.artifacts.append(record.public())
+    with job.lock:
+        job.artifacts.append(record.public())
     return record
 
 
@@ -493,34 +497,62 @@ def sort_by_depth(job_id: str) -> dict:
     return _layers_payload(job)
 
 
+def _validate_export_png(path: Path) -> None:
+    try:
+        with Image.open(path) as image:
+            if image.format != "PNG":
+                raise ValueError("export is not PNG")
+            image.verify()
+        with Image.open(path) as image:
+            image.load()
+    except Exception as exc:  # noqa: BLE001 - export boundary
+        raise ExportVerificationFailed(
+            "PNG 导出校验失败",
+            details={"error": f"{type(exc).__name__}: {exc}"},
+        ) from exc
+
+
 @router.post("/jobs/{job_id}/export")
 def export_job(job_id: str, body: ExportRequest) -> dict:
     job = job_manager.require_success(job_id)
+    # Snapshot under the same lock used by layer edits; file I/O happens outside it.
+    with job.lock:
+        layers = copy.deepcopy(job.layers)
+        canvas_size = (int(job.canvas_size[0]), int(job.canvas_size[1]))
+        demo = bool(job.demo)
     artifact_dir = ARTIFACT_DIR / job.id
     artifact_dir.mkdir(parents=True, exist_ok=True)
-    prefix = "DEMO_" if job.demo else ""
-    if body.format == "png":
-        image = composite_layers(job.layers, job.canvas_size)
-        if job.demo:
-            image = stamp_demo(image)
-        filename = f"{prefix}layered_{job.id[:8]}.png"
-        path = artifact_dir / filename
-        image.save(path, "PNG")
-        record = _register_artifact(job, path, filename, "image/png", "png", None)
-        return {"artifact": record.public()}
-
-    filename = f"{prefix}layered_{job.id[:8]}.psd"
+    prefix = "DEMO_" if demo else ""
+    unique = uuid.uuid4().hex
+    filename = f"{prefix}layered_{job.id}_{unique}.{body.format}"
     path = artifact_dir / filename
-    export_psd(path, job.layers, job.canvas_size)
-    verification = verify_psd(path, job.layers, job.canvas_size)
-    if not verification.get("ok"):
-        path.unlink(missing_ok=True)
-        raise ExportVerificationFailed(
-            "PSD 已写出但 reopen 结构断言失败，已删除产物",
-            details={"verification": verification},
-        )
-    record = _register_artifact(job, path, filename, "image/vnd.adobe.photoshop", "psd", verification)
-    return {"artifact": record.public()}
+    fd, raw_tmp = tempfile.mkstemp(prefix=f".{filename}.", suffix=".tmp", dir=artifact_dir)
+    os.close(fd)
+    tmp = Path(raw_tmp)
+    try:
+        if body.format == "png":
+            image = composite_layers(layers, canvas_size)
+            if demo:
+                image = stamp_demo(image)
+            image.save(tmp, "PNG")
+            _validate_export_png(tmp)
+            verification = None
+            content_type = "image/png"
+        else:
+            export_psd(tmp, layers, canvas_size)
+            verification = verify_psd(tmp, layers, canvas_size)
+            if not verification.get("ok"):
+                raise ExportVerificationFailed(
+                    "PSD 已写出但 reopen 结构或像素断言失败",
+                    details={"verification": verification},
+                )
+            content_type = "image/vnd.adobe.photoshop"
+        os.replace(tmp, path)
+        record = _register_artifact(job, path, filename, content_type, body.format, verification)
+        return {"artifact": record.public()}
+    finally:
+        # Only this attempt's temporary file is ever removed.
+        tmp.unlink(missing_ok=True)
 
 
 @router.get("/artifacts/{artifact_id}")

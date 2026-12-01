@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -93,3 +94,29 @@ def test_require_success_rejects_queued_job(tmp_path):
     manager.cancel(job.id)
     wait_terminal(manager, job.id, timeout=2.0)
     manager.shutdown()
+
+
+def test_shutdown_cancels_active_job_and_returns_bounded_unfinished(tmp_path):
+    release = threading.Event()
+
+    def stubborn_runner(job, reporter):
+        release.wait(timeout=5)
+
+    manager = JobManager(stubborn_runner)
+    job = manager.submit(
+        mode="demo",
+        image_path=tmp_path / "input.png",
+        reference_path=None,
+        canvas_size=(64, 64),
+        work_root=tmp_path / "jobs",
+        params={"timeout_s": 10},
+    )
+    deadline = time.monotonic() + 2
+    while manager.get(job.id).status != "RUNNING" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    unfinished = manager.shutdown(wait=True, timeout=0.05)
+    assert unfinished == [job.id]
+    assert manager.get(job.id).cancel_event.is_set()
+    release.set()
+    manager.get(job.id).future.result(timeout=2)
+    assert manager.get(job.id).status == "CANCELLED"

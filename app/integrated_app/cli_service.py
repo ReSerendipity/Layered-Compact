@@ -13,6 +13,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -21,7 +23,7 @@ from typing import Any, Callable
 from PIL import Image, ImageOps
 
 from app.adapters.marigold import MarigoldAdapter
-from app.adapters.seethrough import SeeThroughAdapter
+from app.adapters.seethrough import MODE_COMMANDS, SeeThroughAdapter
 from app.config import (
     ALLOWED_SUFFIXES,
     APP_VERSION,
@@ -35,8 +37,16 @@ from app.config import (
     WORKSPACE,
     models_config,
 )
-from app.errors import AppError, NotFound, UploadTooLarge, ValidationError
+from app.errors import AppError, EngineRunFailed, NotFound, UploadTooLarge, ValidationError
 from app.models_registry import ModelRegistry
+from app.pipeline.batch_store import (
+    BatchStore,
+    artifact_is_valid,
+    input_sha256,
+    lightweight_fingerprint,
+    write_artifact_sidecar,
+)
+from app.pipeline.engine_lock import engine_lock
 from app.pipeline.jobs import Job, JobManager
 from app.pipeline.layers import (
     composite_layers,
@@ -334,8 +344,13 @@ def jobs_submit(
 def _raise_job_error(job: Job) -> None:
     """还原工作线程抛出的 AppError 语义（JobManager 收进 job.error 后丢失类型）。"""
     err = job.error or {}
-    code = str(err.get("code") or "BUSINESS_ERROR")
+    code = str(err.get("code") or ("TIMEOUT" if job.status == "TIMEOUT" else "BUSINESS_ERROR"))
     message = str(err.get("message") or job.message or "任务失败")
+    raw_details = err.get("details")
+    details = dict(raw_details) if isinstance(raw_details, dict) else {"details": raw_details}
+    details["job_id"] = job.id
+    if code == "ENGINE_RUN_FAILED":
+        raise EngineRunFailed(message, details=details)
     if code in {"OPTIONAL_CAPABILITY_UNAVAILABLE", "MODEL_NOT_READY", "MODEL_LOAD_FAILED", "DEPTH_UNAVAILABLE"}:
         from app.errors import CapabilityUnavailable, DepthUnavailable, ModelLoadFailed, ModelNotReady
 
@@ -345,8 +360,10 @@ def _raise_job_error(job: Job) -> None:
             "MODEL_LOAD_FAILED": ModelLoadFailed,
             "DEPTH_UNAVAILABLE": DepthUnavailable,
         }
-        raise mapping[code](message, details=err.get("details"))
-    raise AppError(f"任务失败: {job.status} {message}")
+        raise mapping[code](message, details=details)
+    error = AppError(f"任务失败: {job.status} {message}", details=details)
+    error.code = code
+    raise error
 
 
 def _wait_job(manager: JobManager, job: Job, progress_cb: ProgressCb | None, timeout_s: float = 3600) -> Job:
@@ -645,26 +662,283 @@ def artifacts_run(image: str, **kwargs: Any) -> dict[str, Any]:
     return _submit_wait_action(image, mode=kwargs.pop("mode", "demo"), action=_action, **kwargs)
 
 
+def _batch_engine_fingerprint(mode: str, low_vram_mode: str) -> dict:
+    if mode == "demo":
+        return {"engine": "demo", "schema": 1}
+    registry = ModelRegistry()
+    repo = registry.repo_dir()
+    script = repo / registry.seethrough_scripts()[low_vram_mode]
+    paths = [script]
+    for key in MODE_COMMANDS[low_vram_mode]["repos"]:
+        paths.append(registry.weight_path("seethrough", key) / "model_index.json")
+    return {"engine": "seethrough", "mode": low_vram_mode, "files": lightweight_fingerprint(paths)}
+
+
+def _atomic_copy_file(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, raw_tmp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    tmp = Path(raw_tmp)
+    try:
+        with os.fdopen(fd, "wb") as dst, source.open("rb") as src:
+            shutil.copyfileobj(src, dst, length=1024 * 1024)
+            dst.flush()
+            os.fsync(dst.fileno())
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _normalize_batch_params(kwargs: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "resolution": int(kwargs.get("resolution", 1280)),
+        "steps": int(kwargs.get("steps", 30)),
+        "seed": int(kwargs.get("seed", 42)),
+        "low_vram_mode": str(kwargs.get("low_vram_mode", "bf16")),
+        "group_offload": bool(kwargs.get("group_offload", False)),
+        "depth_resolution": int(kwargs.get("depth_resolution", 768)),
+        "tblr_split": bool(kwargs.get("tblr_split", True)),
+        "tag_preset": str(kwargs.get("tag_preset", "v3-23")),
+        "timeout_s": int(kwargs.get("timeout_s", 900)),
+    }
+
+
+def _batch_identity_params(mode: str, params: dict[str, Any]) -> dict[str, Any]:
+    if mode == "demo":
+        return {}
+    if mode == "seethrough":
+        return {key: value for key, value in params.items() if key != "timeout_s"}
+    return dict(params)
+
+
+def _restored_failure(item: dict[str, Any]) -> dict[str, Any]:
+    error = item.get("last_error")
+    if isinstance(error, dict):
+        code = str(error.get("code") or "BUSINESS_ERROR")
+        message = str(error.get("message") or error)
+    else:
+        code = "BUSINESS_ERROR"
+        message = str(error or "batch item previously failed")
+    return {
+        "input": str(item["input"]),
+        "error": message,
+        "code": code,
+        "item_key": str(item["item_key"]),
+        "attempts": int(item.get("attempts", 0)),
+    }
+
+
+def _batch_run_locked(
+    inputs: list[str],
+    *,
+    mode: str,
+    output_root: Path,
+    resume: bool,
+    max_attempts: int,
+    state_file: str | None,
+    sleep: Callable[[float], None],
+    progress_cb: ProgressCb | None,
+    reference: str | None,
+    params: dict[str, Any],
+    job_params: dict[str, Any],
+) -> dict[str, Any]:
+    fingerprint = _batch_engine_fingerprint(mode, str(job_params["low_vram_mode"]))
+    store = BatchStore.open_or_create(
+        inputs,
+        output_root=output_root,
+        mode=mode,
+        params=params,
+        engine_fingerprint=fingerprint,
+        max_attempts=max_attempts,
+        resume=resume,
+        state_file=state_file,
+        identity_params=_batch_identity_params(mode, params),
+    )
+    results: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
+    retryable_codes = {"ENGINE_RUN_FAILED", "JOB_FAILED", "TIMEOUT"}
+
+    occurrences: dict[str, int] = {}
+    for item in store.items:
+        item_key = str(item["item_key"])
+        occurrence = occurrences.get(item_key, 0)
+        occurrences[item_key] = occurrence + 1
+        source = str(item["input"])
+        if item["status"] == "SUCCEEDED" and artifact_is_valid(item.get("artifact")):
+            artifact = item["artifact"]
+            results.append(
+                {
+                    "input": source,
+                    "job": item["job_ids"][-1] if item.get("job_ids") else None,
+                    "export": artifact,
+                    "item_key": item_key,
+                    "attempts": item["attempts"],
+                    "resumed": True,
+                }
+            )
+            continue
+        if item["status"] == "CANCELLED":
+            continue
+        if item["status"] == "FAILED":
+            failures.append(_restored_failure(item))
+            continue
+
+        try:
+            while True:
+                try:
+                    store.start_attempt(item_key, occurrence)
+                except KeyboardInterrupt:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - per-item state boundary
+                    code = str(getattr(exc, "code", "BUSINESS_ERROR"))
+                    message = str(getattr(exc, "message", exc))
+                    failures.append(
+                        {
+                            "input": source,
+                            "error": message,
+                            "code": code,
+                            "item_key": item_key,
+                            "attempts": int(item.get("attempts", 0)),
+                        }
+                    )
+                    break
+
+                job_id: str | None = None
+                try:
+                    data = jobs_submit(
+                        source,
+                        mode=mode,
+                        reference=reference,
+                        output_dir=str(output_root / Path(source).stem),
+                        wait=True,
+                        progress_cb=progress_cb,
+                        **job_params,
+                    )
+                    job_id = str(data["job"]["job_id"])
+                    exported = data.get("export")
+                    if not exported or not exported.get("path"):
+                        raise AppError("任务成功但未返回导出产物", details={"job_id": job_id})
+                    target = output_root / Path(source).stem / f"layered_{item_key[:12]}.png"
+                    _atomic_copy_file(Path(exported["path"]), target)
+                    artifact = write_artifact_sidecar(target, format_name="png")
+                    store.mark_succeeded(item_key, job_id, artifact, occurrence)
+                    results.append(
+                        {
+                            "input": source,
+                            "job": job_id,
+                            "export": artifact,
+                            "item_key": item_key,
+                            "attempts": item["attempts"],
+                        }
+                    )
+                    break
+                except KeyboardInterrupt:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - per-item boundary
+                    code = str(getattr(exc, "code", "BUSINESS_ERROR"))
+                    message = str(getattr(exc, "message", exc))
+                    details = getattr(exc, "details", None)
+                    if isinstance(details, dict) and details.get("job_id"):
+                        job_id = str(details["job_id"])
+                    retryable = code in retryable_codes
+                    can_retry = retryable and int(item["attempts"]) < max_attempts
+                    retry_delay = min(1.0, 0.05 * (2 ** (int(item["attempts"]) - 1)))
+                    try:
+                        store.mark_failed(
+                            item_key, job_id, code=code, message=message, retryable=retryable,
+                            occurrence=occurrence, retry_delay=retry_delay if can_retry else 0.0,
+                        )
+                    except KeyboardInterrupt:
+                        raise
+                    except Exception as state_exc:  # noqa: BLE001 - per-item state boundary
+                        failures.append(
+                            {
+                                "input": source,
+                                "error": f"{message}; 无法更新批量状态: {state_exc}",
+                                "code": code,
+                                "item_key": item_key,
+                                "attempts": int(item.get("attempts", 0)),
+                            }
+                        )
+                        break
+                    if not can_retry:
+                        failures.append(
+                            {
+                                "input": source,
+                                "error": message,
+                                "code": code,
+                                "item_key": item_key,
+                                "attempts": item["attempts"],
+                            }
+                        )
+                        break
+                    sleep(retry_delay)
+        except KeyboardInterrupt:
+            # Covers interruption during retry backoff as well as inside an attempt.
+            store.mark_interrupted(item_key, occurrence)
+            raise
+
+    return {
+        "succeeded": len(results),
+        "failed": len(failures),
+        "results": results,
+        "failures": failures,
+        "batch_id": store.batch_id,
+        "state_file": str(store.path),
+    }
+
+
 def batch_run(
     inputs: list[str],
     *,
     mode: str = "demo",
     output_dir: str | None = None,
+    resume: bool = False,
+    max_attempts: int = 3,
+    state_file: str | None = None,
+    sleep: Callable[[float], None] = time.sleep,
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """串行批量处理；逐张 submit + wait + 导出，汇总成功/失败。"""
-    results: list[dict[str, Any]] = []
-    failures: list[dict[str, str]] = []
-    for source in inputs:
-        item_dir = str(Path(output_dir).expanduser().resolve() / Path(source).stem) if output_dir else None
-        try:
-            data = jobs_submit(source, mode=mode, output_dir=item_dir, wait=True, **kwargs)
-            results.append({"input": source, "job": data["job"]["job_id"], "export": data.get("export")})
-        except AppError as exc:
-            failures.append({"input": source, "error": exc.message, "code": exc.code})
-        except Exception as exc:  # noqa: BLE001
-            failures.append({"input": source, "error": str(exc), "code": "BUSINESS_ERROR"})
-    return {"succeeded": len(results), "failed": len(failures), "results": results, "failures": failures}
+    """Serial batch processing with an atomic resumable manifest."""
+    if max_attempts < 1:
+        raise ValidationError("max_attempts 必须至少为 1")
+    output_root = Path(output_dir).expanduser().resolve() if output_dir else RESULTS_DIR
+    reference = kwargs.pop("reference", None)
+    progress_cb = kwargs.pop("progress_cb", None)
+    job_params = _normalize_batch_params(kwargs)
+    params = dict(job_params)
+    if reference:
+        params["reference_sha256"] = input_sha256(reference)
+
+    if state_file:
+        manifest_path = Path(state_file).expanduser().resolve()
+        lock_path = manifest_path.parent / f".{manifest_path.name}.lock"
+    else:
+        lock_path = output_root / ".layered-batch" / "batch.lock"
+
+    acquired = False
+    try:
+        with engine_lock(lock_path, timeout=0):
+            acquired = True
+            return _batch_run_locked(
+                inputs,
+                mode=mode,
+                output_root=output_root,
+                resume=resume,
+                max_attempts=max_attempts,
+                state_file=state_file,
+                sleep=sleep,
+                progress_cb=progress_cb,
+                reference=reference,
+                params=params,
+                job_params=job_params,
+            )
+    except EngineRunFailed as exc:
+        if acquired:
+            raise
+        raise EngineRunFailed(
+            "批量清单被其它进程锁定",
+            details={"lock": str(lock_path), "hint": "确认没有其它批量任务正在使用同一清单后重试"},
+        ) from exc
 
 
 __all__ = [

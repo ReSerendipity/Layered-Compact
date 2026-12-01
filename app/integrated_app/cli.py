@@ -143,7 +143,9 @@ def build_parser() -> argparse.ArgumentParser:
     pb_run.add_argument("-o", "--output-dir", default=None)
     pb_run.add_argument("--mode", choices=["demo", "seethrough"], default="demo")
     pb_run.add_argument("--pattern", default="*", help="文件 glob 模式")
-    pb_run.add_argument("--resume", action="store_true", help="跳过已有产物的输入")
+    pb_run.add_argument("--resume", action="store_true", help="按持久清单与产物哈希恢复批量任务")
+    pb_run.add_argument("--max-attempts", type=int, default=3, help="每项最大尝试次数（默认 3）")
+    pb_run.add_argument("--state-file", default=None, help="批量清单 JSON 路径")
     pb_run.add_argument("--server", default=None)
     pb_run.add_argument("--no-remote", action="store_true")
 
@@ -292,7 +294,7 @@ def _dispatch(cmd: str, action: str | None, args: argparse.Namespace, as_json: b
                 for job in job_list.get("jobs", []):
                     for artifact in job.get("artifacts", []):
                         if artifact.get("artifact_id") == args.artifact_id:
-                            target = Path(svc.RESULTS_DIR) / artifact.get("filename", f"{args.artifact_id}.bin")
+                            target = rmt.artifact_target(svc.RESULTS_DIR, args.artifact_id, str(artifact.get("format", "")))
                             download_result = rmt._download_stream(remote, artifact["url"], target)
                             return emit(Result.success(download_result, command="artifacts get"), as_json)
                 return emit(Result.failure(f"产物不存在: {args.artifact_id}", "NOT_FOUND", command="artifacts get"), as_json)
@@ -333,12 +335,16 @@ def _dispatch(cmd: str, action: str | None, args: argparse.Namespace, as_json: b
                 raise ValueError(f"--batch 要求输入是目录: {source}")
             names = sorted(p for p in source.glob(args.pattern) if p.suffix.lower() in svc.IMAGE_EXTENSIONS)
             inputs = [str(p) for p in names]
-            if args.resume:
-                out_root = Path(args.output_dir).expanduser() if args.output_dir else svc.RESULTS_DIR
-                inputs = [p for p in inputs if not any(out_root.rglob(f"*{Path(p).stem}*"))]
             if not inputs:
-                return emit(Result.success({"succeeded": 0, "failed": 0, "results": [], "failures": [], "note": "无待处理输入"}, command="batch run"), as_json)
-            data = svc.batch_run(inputs, mode=args.mode, output_dir=args.output_dir)
+                data = svc.batch_run(
+                    [], mode=args.mode, output_dir=args.output_dir, resume=args.resume,
+                    max_attempts=args.max_attempts, state_file=args.state_file,
+                )
+                return emit(Result.success(data, command="batch run"), as_json)
+            data = svc.batch_run(
+                inputs, mode=args.mode, output_dir=args.output_dir, resume=args.resume,
+                max_attempts=args.max_attempts, state_file=args.state_file,
+            )
             return emit(Result.success(data, command="batch run"), as_json)
 
     if cmd == "serve":

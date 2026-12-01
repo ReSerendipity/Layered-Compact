@@ -65,3 +65,4 @@ class JobRunner:
             except ModelNotReady:
                 pass
         reporter.update(97, "finalize", "图层解析完成")
+        reporter.check()

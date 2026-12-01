@@ -203,6 +203,23 @@ def test_demo_job_full_flow_and_psd_export(client):
     assert len(download.content) > 1000
 
 
+def test_repeated_png_exports_do_not_overwrite_old_artifact(client):
+    source = upload(client, make_png_bytes(320, 240)).json()
+    created = client.post("/api/jobs", json={"upload_id": source["upload_id"], "mode": "demo"}).json()
+    job = wait_job(client, created["job_id"])
+    assert job["status"] == "SUCCEEDED"
+
+    first = client.post(f"/api/jobs/{job['job_id']}/export", json={"format": "png"}).json()["artifact"]
+    first_bytes = client.get(first["url"]).content
+    second = client.post(f"/api/jobs/{job['job_id']}/export", json={"format": "png"}).json()["artifact"]
+    assert first["artifact_id"] != second["artifact_id"]
+    assert first["filename"] != second["filename"]
+    assert client.get(first["url"]).content == first_bytes
+    assert client.get(second["url"]).status_code == 200
+    current = client.get(f"/api/jobs/{job['job_id']}").json()
+    assert {first["artifact_id"], second["artifact_id"]} <= {item["artifact_id"] for item in current["artifacts"]}
+
+
 def test_psd_verification_failure_branch(client, monkeypatch):
     import app.api as api
 
@@ -210,6 +227,9 @@ def test_psd_verification_failure_branch(client, monkeypatch):
     created = client.post("/api/jobs", json={"upload_id": source["upload_id"], "mode": "demo"}).json()
     job = wait_job(client, created["job_id"])
     assert job["status"] == "SUCCEEDED"
+    valid = client.post(f"/api/jobs/{job['job_id']}/export", json={"format": "psd"})
+    assert valid.status_code == 200, valid.text
+    valid_artifact = valid.json()["artifact"]
 
     monkeypatch.setattr(
         api,
@@ -223,7 +243,8 @@ def test_psd_verification_failure_branch(client, monkeypatch):
     assert error["details"]["verification"]["ok"] is False
 
     current = client.get(f"/api/jobs/{job['job_id']}").json()
-    assert all(item["format"] != "psd" for item in current["artifacts"])
+    assert [item["artifact_id"] for item in current["artifacts"]] == [valid_artifact["artifact_id"]]
+    assert client.get(valid_artifact["url"]).status_code == 200
 
 
 def test_job_input_validation(client):

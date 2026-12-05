@@ -32,7 +32,7 @@
 前置：Windows + Python 3.12（本项目在 `C:\Python312\python.exe` 下验证）。
 
 ```powershell
-cd C:\Users\Doro\APP\repository\Layered-Compact
+cd <仓库根>
 C:\Python312\python.exe -m venv .venv
 .venv\Scripts\python.exe -m pip install -U pip
 .venv\Scripts\pip.exe install -r requirements.txt
@@ -134,7 +134,7 @@ Layered-Compact/
     see-through/           # 官方推理代码 + 独立重依赖环境（用户自备）
   config/models.yaml       # 模型 URL、许可、体积、环境变量、预设
   docs/MODELS.md           # 代码许可 vs 权重许可
-  docs/ARCHITECTURE.md     # 模块与 API
+  ARCHITECTURE.md          # 组件、数据流与边界
   docs/VERIFICATION.md     # 测试与冒烟记录
   scripts/dev_smoke.py     # 开发模式冒烟
   tests/                   # pytest；数量以实际收集为准
@@ -205,7 +205,7 @@ PSD 验证使用 `psd-tools` 1.27.0 的 `PSDImage.new(mode="RGBA")`，因为 `mo
 - SAM Body Parsing：按基线 Apache-2.0，可选，未下载。
 - Qwen-Image-Layered：Apache-2.0，20B，仅比较，不接入。
 
-**权重不入库、不随安装包分发。** 本项目不承诺无条件商用，也不代表上游作者背书。完整清单与链接见 `NOTICE`、`THIRD_PARTY_NOTICES.md`、`docs/MODELS.md`。
+**权重不入库、不随安装包分发。** 本项目不承诺无条件商用，也不代表上游作者背书。完整清单与链接见 `NOTICE`、`docs/THIRD_PARTY_NOTICES.md`、`docs/MODELS.md`。
 
 ## 10. 已知限制
 
@@ -264,3 +264,16 @@ HTTP 路径只省服务启动、提供 `jobs list/show/cancel` 跨命令共享�
 缺 Setup、缺 `.001`、卷号断号、缺 `SHA256SUMS` 或任一哈希不符都明确失败、不启动安装器，
 绝不回退增量 zip 或任意 exe。权重走应用内下载管理器，不随包分发，不引入差分/增量双路线。
 验收 workflow 见 `.github/workflows/verify-relaunch.yml`（发版后手动触发，下载完整资产集并实装验收）。
+
+## 发布与更新（FAM-07/08/09）
+
+- FAM-07：Release 必须同时提供 `SHA256SUMS` 与 `SHA256SUMS.sig`（SSH Ed25519，签名者 `family-release-2026`，命名空间 `family-release`）。更新器先验签清单，再逐个校验安装包与分卷的 SHA256；缺签名或校验失败直接拒绝安装。发布时执行 `scripts/release/sign_release.ps1`。
+- FAM-08：安装阶段由 `family_update.ps1` 助手先备份 `app/`，等待 NSIS 安装结果并轮询 `http://127.0.0.1:{port}/api/health`；失败时恢复备份并重启旧版本。NSIS 在缺卷、解压失败、壳缺失等 Abort 前写入失败结果。
+- FAM-09：内置 `family_licensing.py`，提供 `/license`、`/api/license/status|accept|history`；首次使用需接受 EULA，接受记录持久化到 `data/licenses`。
+
+## 分辨率与显存（LAY-03/07）
+
+- **512 是唯一承诺档**：默认按 512 长边运行，8GB 显存可完成拆层与 PSD 导出。
+- **1024/1280 标注 experimental**：需要更大显存，当前仓库没有可复现的真实回归数据；在拿到实测“分辨率-显存-耗时”表之前，UI 与 Release 说明都只能标实验性，不能承诺可用。
+- 新机安装：`pwsh scripts/install_runtime.ps1`；只做预检加 `-CheckOnly`，同时检查显存加 `-Vram`。
+- 运行时锁：`runtimes/see-through/runtime.json` 的 `upstream.commit` 固定 See-Through 源码版本，`requirements.lock` 固定 Python 直接依赖；预检会拒绝 HEAD 不一致或显存不足的机器。

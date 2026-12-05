@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+﻿﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Layered-Compact 桌面版 staging 组装：git 跟踪代码 + 官方 See-Through 代码 + 指定 runtime/venv。
@@ -119,7 +119,7 @@ $archivePaths = @(
     'README.md',
     'LICENSE',
     'NOTICE',
-    'THIRD_PARTY_NOTICES.md',
+    'docs/THIRD_PARTY_NOTICES.md',
     'run_dev.cmd'
 )
 

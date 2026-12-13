@@ -33,7 +33,7 @@ def run(args: list[str], env: dict | None = None) -> tuple[int, dict, str]:
     full_env = dict(os.environ)
     if env:
         full_env.update(env)
-    proc = subprocess.run([str(PY), str(CLI), *args], cwd=str(ROOT), capture_output=True, text=True, env=full_env, timeout=180)
+    proc = subprocess.run([str(PY), str(CLI), *args], cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", env=full_env, timeout=180)
     data = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {}
     return proc.returncode, data, proc.stderr
 

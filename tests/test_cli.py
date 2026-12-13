@@ -41,7 +41,7 @@ def run_cli(*argv: str, as_json: bool = True) -> tuple[int, str, str]:
     args = [str(PY), str(CLI), *argv]
     if as_json:
         args.append("--json")
-    proc = subprocess.run(args, cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+    proc = subprocess.run(args, cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", timeout=120)
     return proc.returncode, proc.stdout, proc.stderr
 
 

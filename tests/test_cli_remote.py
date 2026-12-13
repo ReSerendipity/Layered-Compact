@@ -126,7 +126,7 @@ def test_no_remote_flag_forces_direct(tmp_path: Path) -> None:
     Image.new("RGBA", (512, 512), (200, 100, 80, 255)).save(src, "PNG")
     proc = subprocess.run(
         [str(PY), str(CLI), "layers", "run", "-i", str(src), "--resolution", "512", "--no-remote", "--json"],
-        cwd=str(ROOT), capture_output=True, text=True, env=env, timeout=120,
+        cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", env=env, timeout=120,
     )
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
     import json
@@ -143,7 +143,7 @@ def test_remote_drains_when_server_unreachable(tmp_path: Path) -> None:
     Image.new("RGBA", (512, 512), (200, 100, 80, 255)).save(src, "PNG")
     proc = subprocess.run(
         [str(PY), str(CLI), "layers", "run", "-i", str(src), "--resolution", "512", "--server", "http://127.0.0.1:1", "--json"],
-        cwd=str(ROOT), capture_output=True, text=True, timeout=120,
+        cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", timeout=120,
     )
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
     import json

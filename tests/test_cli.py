@@ -19,7 +19,21 @@ from app.integrated_app.cli import build_parser
 from app.pipeline.batch_store import BatchStore
 
 ROOT = Path(__file__).resolve().parent.parent
-PY = ROOT / ".venv" / "Scripts" / "python.exe"
+
+
+def _cli_python() -> str:
+    """Prefer the repo venv for local runs; fall back to the interpreter running pytest.
+
+    CI runners never have `.venv`, and hard-coding it made every subprocess test die
+    with WinError 2 before the CLI was even started.
+    """
+    for cand in (ROOT / ".venv" / "Scripts" / "python.exe", ROOT / ".venv" / "bin" / "python"):
+        if cand.exists():
+            return str(cand)
+    return sys.executable
+
+
+PY = _cli_python()
 CLI = ROOT / "app" / "integrated_app" / "cli.py"
 
 
@@ -27,7 +41,7 @@ def run_cli(*argv: str, as_json: bool = True) -> tuple[int, str, str]:
     args = [str(PY), str(CLI), *argv]
     if as_json:
         args.append("--json")
-    proc = subprocess.run(args, cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+    proc = subprocess.run(args, cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", timeout=120)
     return proc.returncode, proc.stdout, proc.stderr
 
 

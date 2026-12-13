@@ -374,8 +374,27 @@ def _dispatch(cmd: str, action: str | None, args: argparse.Namespace, as_json: b
     raise ValueError(f"未知命令: {cmd} {action or ''}")
 
 
+def _force_utf8_streams() -> None:
+    """Force UTF-8 on stdout/stderr before anything is printed.
+
+    Windows consoles default to a legacy code page (cp1252 on EN runners, cp936 on
+    zh-CN hosts). Every user-facing hint here is Chinese, so writing through that
+    codec raised UnicodeEncodeError and turned a normal NOT_READY/usage result into a
+    traceback. UTF-8 with replacement keeps the CLI alive on any locale.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
     """入口：管理 JSON 模式的 stdout 隔离生命周期，委托给 _main_impl。"""
+    _force_utf8_streams()
     raw = list(sys.argv[1:] if argv is None else argv)
     as_json = "--json" in raw
     if as_json:

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -14,7 +15,17 @@ import pytest
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-PY = ROOT / ".venv" / "Scripts" / "python.exe"
+
+
+def _cli_python() -> str:
+    """Prefer the repo venv for local runs; fall back to the interpreter running pytest."""
+    for cand in (ROOT / ".venv" / "Scripts" / "python.exe", ROOT / ".venv" / "bin" / "python"):
+        if cand.exists():
+            return str(cand)
+    return sys.executable
+
+
+PY = _cli_python()
 CLI = ROOT / "app" / "integrated_app" / "cli.py"
 
 
@@ -29,15 +40,27 @@ def run(args: list[str], env: dict | None = None) -> tuple[int, dict, str]:
 
 @pytest.fixture()
 def seethrough_ready(tmp_path: Path) -> dict[str, str]:
-    """让核心 seethrough READY，但四类可选能力全部缺失。"""
+    """让核心 seethrough READY，但四类可选能力全部缺失。
+
+    干净的 CI checkout 里既没有 external/see-through 也没有 models/，所以这里直接合成
+    preflight 所需的最小面（repo 目录 + bf16 脚本 + 两个权重 marker），而不是指向只有
+    在准备过的开发机上才存在的宿主路径。
+    """
     empty = tmp_path / "empty"
     empty.mkdir()
-    repo = ROOT / "external" / "see-through"
+    repo = tmp_path / "see-through"
+    scripts = repo / "inference" / "scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "inference_psd.py").write_text("# stub for preflight\n", encoding="utf-8")
+    for key in ("layerdiff3d", "marigold"):
+        weight = tmp_path / key
+        weight.mkdir()
+        (weight / "model_index.json").write_text("{}\n", encoding="utf-8")
     return {
         "LAYERED_SEETHROUGH_HOME": str(repo),
-        "LAYERED_SEETHROUGH_PYTHON": str(ROOT / "external" / "see-through" / ".venv" / "Scripts" / "python.exe"),
-        "LAYERED_LAYERDIFF_PATH": str(ROOT / "models" / "seethrough" / "layerdiff3d"),
-        "LAYERED_MARIGOLD_PATH": str(ROOT / "models" / "seethrough" / "marigold"),
+        "LAYERED_SEETHROUGH_PYTHON": str(repo / ".venv" / "python.exe"),
+        "LAYERED_LAYERDIFF_PATH": str(tmp_path / "layerdiff3d"),
+        "LAYERED_MARIGOLD_PATH": str(tmp_path / "marigold"),
         "LAYERED_LAMA_CKPT": str(empty / "lama.ckpt"),          # TBLR 缺
         "LAYERED_SAM_BODY_PATH": str(empty / "sam"),            # SAM 缺
         "LAYERED_NF4_LAYERDIFF_PATH": str(empty / "nf4l"),      # NF4 缺

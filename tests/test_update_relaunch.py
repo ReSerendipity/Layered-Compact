@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -98,7 +99,8 @@ def test_ci_workflow_complete_assets_contract() -> None:
     wf = (ROOT / ".github" / "workflows" / "verify-relaunch.yml").read_text(encoding="utf-8")
     assert "'/S','/RELAUNCH'" in wf
     assert "gh release download $tag --repo" in wf  # checkout + --repo 双保险
-    assert "uses: actions/checkout@v4" in wf
+    # Supply-chain policy pins actions to a 40-hex SHA; keep accepting a plain tag too.
+    assert re.search(r"uses: actions/checkout@(v\d+|[0-9a-f]{40})", wf)
     assert '--pattern "Layered-Compact-Setup-v$ver.exe"' in wf
     assert '--pattern "Layered-Compact-Data.7z.*"' in wf
     assert '--pattern "SHA256SUMS"' in wf

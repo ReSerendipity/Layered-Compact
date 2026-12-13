@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,17 @@ import pytest
 from app.integrated_app import cli_remote as rmt
 
 ROOT = Path(__file__).resolve().parent.parent
-PY = ROOT / ".venv" / "Scripts" / "python.exe"
+
+
+def _cli_python() -> str:
+    """Prefer the repo venv for local runs; fall back to the interpreter running pytest."""
+    for cand in (ROOT / ".venv" / "Scripts" / "python.exe", ROOT / ".venv" / "bin" / "python"):
+        if cand.exists():
+            return str(cand)
+    return sys.executable
+
+
+PY = _cli_python()
 CLI = ROOT / "app" / "integrated_app" / "cli.py"
 
 

@@ -34,6 +34,10 @@ Thumbs.db
 # Real-run outputs (weights are user-supplied, results are large binaries)
 results/
 
+# Local runtime state: install-time data (EULA acceptance) and runtime lock
+data/
+runtimes/
+
 # Desktop shell build artifacts (Tauri)
 desktop/node_modules/
 desktop/src-tauri/target/

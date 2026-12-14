@@ -26,6 +26,15 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install ruff mypy pre-commit
 
+      - name: ini files must stay ASCII (Windows configparser uses system locale)
+        shell: python
+        run: |
+          import glob, sys
+          bad = [p for p in glob.glob("**/*.ini", recursive=True)
+                 if any(b > 127 for b in open(p, "rb").read())]
+          print("non-ASCII .ini:", bad or "none")
+          sys.exit(1 if bad else 0)
+
       - name: ruff (whole repository)
         run: python -m ruff check .
 

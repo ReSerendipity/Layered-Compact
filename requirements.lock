@@ -1,0 +1,11 @@
+# LAY-03：Layered-Compact 直接依赖锁定（Python 3.12）
+# 生成方式：.venv 内 importlib.metadata 读取实际版本；升级依赖时同步更新本文件。
+fastapi==0.165.0
+uvicorn==0.54.0
+pillow==13.0.0
+numpy==2.5.5
+psd-tools==1.27.0
+python-multipart==0.0.34
+PyYAML==6.0.4
+pytest==9.2.0
+httpx==0.28.1

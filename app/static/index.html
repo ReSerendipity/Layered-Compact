@@ -7,6 +7,11 @@
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
+  <div id="licenseBanner" style="display:none;padding:10px 16px;background:#3a2a12;color:#ffd48a;font:13px/1.5 system-ui,sans-serif">
+    <strong>许可已更新。</strong><span id="licenseText"></span>
+    <a href="/license" target="_blank" style="color:#ffe3b0">查看许可</a>
+    <button id="licenseAccept" type="button" style="margin-left:12px">接受</button>
+  </div>
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark">LF</span>
@@ -54,6 +59,9 @@
         </div>
         <div id="sourceMeta" class="meta-line">尚未导入原图</div>
         <div id="referenceMeta" class="meta-line muted">尚未导入参考图</div>
+        <input id="batchInput" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple hidden />
+        <button id="batchSelect" class="btn btn-secondary" type="button">批量队列（最多 8 张）</button>
+        <div id="batchPanel" class="export-result" hidden></div>
       </div>
 
       <div class="card">
@@ -81,10 +89,10 @@
         <div class="form-grid">
           <label>分辨率
             <select id="resolution">
-              <option value="512">512</option>
+              <option value="512" selected>512（默认）</option>
               <option value="768">768</option>
-              <option value="1024">1024</option>
-              <option value="1280" selected>1280（默认）</option>
+              <option value="1024">1024（实验）</option>
+              <option value="1280">1280（实验）</option>
             </select>
           </label>
           <label>步数
@@ -175,6 +183,9 @@
         <div class="export-row">
           <button id="exportPng" class="btn btn-secondary" type="button" disabled>合成 PNG</button>
           <button id="exportPsd" class="btn btn-secondary" type="button" disabled>分层 PSD</button>
+          <button id="exportCancel" class="btn btn-secondary" type="button" hidden>取消导出</button>
+          <button id="exportLayersZip" class="btn btn-secondary" type="button" disabled>单层 ZIP</button>
+          <button id="exportCompositeZip" class="btn btn-secondary" type="button" disabled>合成 ZIP</button>
           <button id="sortDepthBtn" class="btn btn-ghost btn-small" type="button" disabled>按深度重排</button>
         </div>
         <div id="exportResult" class="export-result"></div>
@@ -184,5 +195,21 @@
 
   <div id="toast" class="toast hidden" role="status"></div>
   <script src="/static/app.js"></script>
+  <script>
+  (async () => {
+    try {
+      const r = await fetch('/api/license/status');
+      const s = await r.json();
+      if (!s.available || !s.needs_acceptance) return;
+      document.getElementById('licenseText').textContent =
+        ` 许可版本 ${s.product.license_version} / EULA ${s.product.eula_version} 需要重新确认。`;
+      document.getElementById('licenseBanner').style.display = 'block';
+      document.getElementById('licenseAccept').onclick = async () => {
+        const a = await fetch('/api/license/accept', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+        if (a.ok) document.getElementById('licenseBanner').style.display = 'none';
+      };
+    } catch (e) { /* 许可接口不可用时不阻断主流程 */ }
+  })();
+  </script>
 </body>
 </html>

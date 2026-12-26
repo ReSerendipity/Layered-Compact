@@ -81,7 +81,7 @@
 ### 4.1 官方代码
 
 ```powershell
-cd C:\Users\Doro\APP\repository\Layered-Compact
+cd <仓库根>
 git clone https://github.com/shitagaki-lab/see-through external/see-through
 ```
 

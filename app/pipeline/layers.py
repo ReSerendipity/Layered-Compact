@@ -26,6 +26,7 @@ class Layer:
     demo: bool = False
     depth: float | None = None
     semantic: str | None = None
+    group: str | None = None
     meta: dict = field(default_factory=dict)
 
     @property
@@ -46,6 +47,7 @@ class Layer:
             "demo": self.demo,
             "depth": self.depth,
             "semantic": self.semantic,
+            "group": self.group,
         }
         if url:
             data["url"] = url
@@ -97,6 +99,7 @@ def create_layer_from_image(
     demo: bool = False,
     depth: float | None = None,
     semantic: str | None = None,
+    group: str | None = None,
 ) -> Layer:
     layer_dir.mkdir(parents=True, exist_ok=True)
     rgba = image.convert("RGBA")
@@ -122,6 +125,7 @@ def create_layer_from_image(
         demo=demo,
         depth=depth,
         semantic=semantic or name,
+        group=group,
     )
 
 

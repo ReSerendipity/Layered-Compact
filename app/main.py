@@ -14,9 +14,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import job_manager, registry, router
+from app.api import job_manager, registry, router, startup_cleanup
 from app.config import APP_NAME, APP_VERSION, ROOT, STATUS_LABEL, ensure_dirs
 from app.errors import AppError
+from app.family_health import install_healthz
+from app.family_security import install_local_security
 
 logger = logging.getLogger("layered")
 
@@ -24,6 +26,9 @@ logger = logging.getLogger("layered")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     ensure_dirs()
+    cleanup = startup_cleanup()
+    if cleanup.get("removed"):
+        logger.info("startup cleanup removed %s stale cache files", cleanup["removed"])
     registry.refresh()
     yield
     unfinished = job_manager.shutdown(wait=True, timeout=10.0)
@@ -32,6 +37,8 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
+install_local_security(app)
+install_healthz(app, APP_NAME, APP_VERSION, model_state="see /api/health")
 app.include_router(router)
 app.mount("/static", StaticFiles(directory=ROOT / "app" / "static"), name="static")
 
@@ -72,6 +79,14 @@ def index() -> FileResponse:
 @app.get("/api/meta")
 def meta() -> dict:
     return {"app": APP_NAME, "version": APP_VERSION, "mode": STATUS_LABEL}
+
+
+try:
+    from app.integrated_app.family_licensing import register_license_routes
+
+    register_license_routes(app, ROOT, ROOT / "data" / "licenses")
+except Exception:  # noqa: BLE001 - 许可页缺失不得阻断主应用
+    logger.exception("注册许可路由失败")
 
 
 if __name__ == "__main__":

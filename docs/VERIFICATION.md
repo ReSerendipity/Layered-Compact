@@ -2,7 +2,7 @@
 
 Date: 2026-11-24 (UTC+8)
 Host: Windows, local PC `DESKTOP-R3BNNVQ`
-Project: `C:/Users/Doro/APP/repository/Layered-Compact`
+Project: `<仓库根>`
 Status: `MODEL_TESTED` (real See-Through at 512 on this host; CLI §8 and web
 workbench §9.  App runtime label `CODE_READY_MODEL_UNTESTED` is unchanged.)
 
@@ -32,7 +32,7 @@ satisfied (exit 0).
 Command:
 
 ```powershell
-cd C:\Users\Doro\APP\repository\Layered-Compact
+cd <仓库根>
 .venv\Scripts\python.exe -m pytest
 ```
 
@@ -150,7 +150,7 @@ Section 8 supersedes the first three bullets for the 512 CLI path only.
 ## 7. Reproduce
 
 ```powershell
-cd C:\Users\Doro\APP\repository\Layered-Compact
+cd <仓库根>
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m pytest
 .venv\Scripts\python.exe scripts\dev_smoke.py

@@ -37,6 +37,7 @@ results/
 # Local runtime state: install-time data (EULA acceptance) and runtime lock
 data/
 runtimes/
+reports/
 
 # Desktop shell build artifacts (Tauri)
 desktop/node_modules/

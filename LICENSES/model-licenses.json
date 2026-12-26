@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "matrix_version": "2026-12-05.1",
+  "product": {
+    "id": "layered-compact",
+    "name": "Layered-Compact",
+    "license_version": "1.0.0",
+    "eula_version": "1.0.0",
+    "components": [
+      {
+        "name": "项目代码",
+        "license": "Apache-2.0",
+        "commercial": true,
+        "source": "仓库 LICENSE",
+        "status": "verified"
+      },
+      {
+        "name": "See-Through / LayerDiff 3D",
+        "license": "未登记",
+        "commercial": false,
+        "source": "上游模型卡未在仓库固化",
+        "status": "unverified"
+      },
+      {
+        "name": "Marigold 微调权重",
+        "license": "未登记",
+        "commercial": false,
+        "source": "上游模型卡未在仓库固化",
+        "status": "unverified"
+      }
+    ]
+  }
+}

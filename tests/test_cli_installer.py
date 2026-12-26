@@ -5,12 +5,16 @@ Windows 工具链禁止直接调 cmd.exe，NSIS 的 PATH 逻辑用等价 Python 
 """
 from __future__ import annotations
 
+import os
+import tempfile
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-ENTRY = r"C:\Users\Doro\AppData\Local\Programs\Layered-Compact"
+# 合成夹具：按本机环境动态拼出同形态安装目录，源码不写死机器路径。
+_ENTRY_ROOT = os.environ.get("LOCALAPPDATA", tempfile.gettempdir()).rstrip("\\")
+ENTRY = _ENTRY_ROOT + r"\Programs\Layered-Compact"
 
 
 def nsis_add(path: str, entry: str = ENTRY) -> tuple[str, bool]:

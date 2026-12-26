@@ -19,6 +19,14 @@ ${Using:StrFunc} UnStrRep
 !define USER_DATA_DIR "$LOCALAPPDATA\Layered-Compact"
 !define DATA_PREFIX "Layered-Compact-Data.7z"
 !define MODEL_DIR "$INSTDIR\app\models"
+!define UPDATE_RESULT "$LOCALAPPDATA\Layered-Compact\updates\${APP_VERSION}\installer-result-${APP_VERSION}.json"
+
+!macro WriteFamilyUpdateResult SUCCESS MESSAGE
+  CreateDirectory "$LOCALAPPDATA\Layered-Compact\updates\${APP_VERSION}"
+  FileOpen $9 "${UPDATE_RESULT}" w
+  FileWrite $9 '{"success":${SUCCESS},"message":"${MESSAGE}","version":"${APP_VERSION}"}'
+  FileClose $9
+!macroend
 
 !ifndef APP_VERSION
   !define APP_VERSION "0.1.0"
@@ -173,6 +181,7 @@ Section "${APP_DISPLAY_NAME}" SEC_APP
       ${IfNot} ${Silent}
         MessageBox MB_ICONSTOP "缺少数据卷 ${DATA_PREFIX}.$VOL_NAME。$\r$\n请把安装器与全部分卷（${DATA_PREFIX}.001..）放在同一目录后重试。"
       ${EndIf}
+      !insertmacro WriteFamilyUpdateResult "false" "missing data volume"
       Abort
     ${EndIf}
     IntOp $VOL_INDEX $VOL_INDEX + 1
@@ -189,6 +198,7 @@ Section "${APP_DISPLAY_NAME}" SEC_APP
     ${IfNot} ${Silent}
       MessageBox MB_ICONSTOP "数据解压失败（7z 错误码 $0）。请检查磁盘空间与分卷完整性（SHA256SUMS）。"
     ${EndIf}
+    !insertmacro WriteFamilyUpdateResult "false" "7z extraction failed"
     Abort
   ${EndIf}
 
@@ -199,6 +209,7 @@ Section "${APP_DISPLAY_NAME}" SEC_APP
     ${IfNot} ${Silent}
       MessageBox MB_ICONSTOP "安装异常：未找到 ${APP_EXE}。"
     ${EndIf}
+    !insertmacro WriteFamilyUpdateResult "false" "shell exe missing"
     Abort
   ${EndIf}
 
@@ -258,6 +269,7 @@ Section "${APP_DISPLAY_NAME}" SEC_APP
   ; 实现「退出 → 静默安装 → 自动回来」闭环。普通安装不带该标志，行为不变。
   ; StrFunc 的 StrStr 已在安装段 Using；用 $CMDLINE 检测避免引入额外插件。
   ${StrStr} $0 "$CMDLINE" "/RELAUNCH"
+  !insertmacro WriteFamilyUpdateResult "true" "installed"
   ${If} $0 != ""
     DetailPrint "更新安装完成，正在重新启动 ${APP_DISPLAY_NAME}…"
     Exec '"$INSTDIR\${APP_EXE}"'

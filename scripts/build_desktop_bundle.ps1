@@ -1,10 +1,10 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
 .SYNOPSIS
   Layered-Compact 桌面版完整构建：runtime/venv 制备 → cargo 门禁 → staging → 冒烟 → 数据分卷 → NSIS → SHA256SUMS。
 
 .DESCRIPTION
-  所有 target/staging/分卷/临时解包落 D 盘构建根（默认 D:\R5Build\Layered-Compact）：
+  所有 target/staging/分卷/临时解包落构建根（默认 <仓库根>\build，可用 -BuildRoot 覆盖）：
     cargo-target\   CARGO_TARGET_DIR
     tmp\            TEMP/TMP
     runtime\        base(CPython 基座) + venv(主应用) + ext-venv(See-Through 含 torch)
@@ -22,7 +22,7 @@
 param(
     [string]$Version = '',
     [string]$Root = '',
-    [string]$BuildRoot = 'D:\R5Build\Layered-Compact',
+    [string]$BuildRoot = '',
     [string]$BasePython = '',
     [string]$VenvDir = '',
     [string]$ExtVenvDir = '',
@@ -145,6 +145,9 @@ foreach ($venv in @($VenvDir, $ExtVenvDir)) {
 }
 if (-not $SystemSitePackages) { $SystemSitePackages = Join-Path $BasePython 'Lib\site-packages' }
 
+if (-not $Version -and (Test-Path -LiteralPath (Join-Path $Root 'version.json'))) {
+    $Version = (Get-Content -LiteralPath (Join-Path $Root 'version.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
+}
 if (-not $Version) {
     $yaml = Get-Content -LiteralPath (Join-Path $Root 'config\models.yaml') -Raw -Encoding UTF8
     $match = [regex]::Match($yaml, '(?m)^\s{2}version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$')
@@ -153,8 +156,8 @@ if (-not $Version) {
 }
 if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "版本号必须是三段数字：$Version" }
 
+if (-not $BuildRoot) { $BuildRoot = Join-Path $Root 'build' }
 $BuildRoot = [System.IO.Path]::GetFullPath($BuildRoot)
-if ($BuildRoot -notmatch '^(D:\\)') { throw "构建根必须在 D 盘（当前 $BuildRoot）" }
 $targetDir = Join-Path $BuildRoot 'cargo-target'
 $tempDir = Join-Path $BuildRoot 'tmp'
 $runtimeDir = Join-Path $BuildRoot 'runtime'

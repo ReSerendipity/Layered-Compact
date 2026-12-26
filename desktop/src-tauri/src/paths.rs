@@ -73,8 +73,10 @@ mod tests {
 
     #[test]
     fn local_app_dir_appends_product_folder() {
-        let p = local_app_dir_with(Some(OsString::from(r"C:\Users\demo\AppData\Local")));
-        assert_eq!(p, PathBuf::from(r"C:\Users\demo\AppData\Local\Layered-Compact"));
+        // 合成基目录（含空格与层级），避免写死机器形态绝对路径。
+        let base = std::env::temp_dir().join("Synthetic User");
+        let p = local_app_dir_with(Some(base.clone().into_os_string()));
+        assert_eq!(p, base.join("Layered-Compact"));
     }
 
     #[test]

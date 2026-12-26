@@ -86,7 +86,7 @@
 `%LOCALAPPDATA%\Layered-Compact\updates\<version>`，逐文件校验后以 `/S /RELAUNCH` 安装；
 缺卷/断号/缺清单/哈希不符均明确失败，不启动安装器。
 
-构建根：`D:/R5Build/Layered-Compact/`（`cargo-target`、`runtime`、`staging`、`dist`、`tmp`、`smoke` 全在 D 盘）。
+构建根：默认 `<仓库根>/build/`，可用 `-BuildRoot` 覆盖；`cargo-target`、`runtime`、`staging`、`dist`、`tmp`、`smoke` 均位于该目录。
 
 ## 6. 已知边界
 
@@ -94,3 +94,7 @@
 - 真实推理需要 NVIDIA 驱动与 10GB 级显存（见 `docs/MODELS.md` §3）；`/api/system/status` 只报告应用进程自身的 torch 状态，安装包内的 See-Through 环境另带 torch。
 - 安装/卸载不做联网下载；分卷需与 Setup 同目录。客户端更新器需要联网下载完整资产集
   （Setup + 全部分卷 + `SHA256SUMS`），校验通过后才调用安装器。
+
+## FAM-07/08/09 状态
+
+发布清单/安装包必须带 SSH Ed25519 分离签名（`family-release-2026`，命名空间 `family-release`），更新器验签失败即拒绝。安装由 `family_update.ps1` 备份并轮询健康接口，失败回滚。许可接受记录由内置 `family_licensing.py` 持久化。权威细节见仓库 README 的「发布与更新（FAM-07/08/09）」。

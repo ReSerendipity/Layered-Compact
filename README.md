@@ -10,6 +10,7 @@
 > 2026-11-25 已用真实 LayerDiff 3D + Marigold 微调权重跑通官方 `inference_psd.py`，导出并 reopen 验证了 16 层 PSD，峰值显存 10.4GB（RTX 5070 Ti Laptop 12GB）。范围仅限 512 分辨率、单张官方示例图；CLI 与 Web 工作台真实任务链路均在该档闭环，1024/1280 分辨率与 TBLR 细分仍未回归。应用内 `/api/health` 的 `mode` 字段仍为 `CODE_READY_MODEL_UNTESTED`（权重不随仓库分发，运行时状态由预检决定）。界面里的 `DEMO` 仍是程序化合成示例，不代表真实拆层结果。可选能力（TBLR / SAM / NF4 / block swap）的预检状态见 §4.1，均未做真实回归。
 
 > 治理规范：[ReSerendipity/.github/governance](https://github.com/ReSerendipity/.github/tree/main/governance)
+> 公开契约：[docs/agent-contract.md](docs/agent-contract.md) · 发版档案：[docs/RELEASE_PROFILE.md](docs/RELEASE_PROFILE.md)
 
 ## 1. 产品边界
 

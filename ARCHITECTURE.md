@@ -1,4 +1,4 @@
-# 架构 — Layered-Compact
+# 架构 — Layered-Pro
 
 > 台账：`delivery=tool`、`lifecycle=active`（`governance/desired-state.json`）。
 

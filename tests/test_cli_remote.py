@@ -88,7 +88,7 @@ def test_probe_rejects_wrong_app(monkeypatch: pytest.MonkeyPatch) -> None:
             return FakeResp()
 
     monkeypatch.setattr(rmt.httpx, "Client", FakeClient)
-    with pytest.raises(rmt.RemoteError, match="不是 Layered-Compact"):
+    with pytest.raises(rmt.RemoteError, match="不是 Layered-Pro"):
         rmt.probe("http://127.0.0.1:9999")
 
 

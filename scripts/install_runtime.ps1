@@ -1,4 +1,4 @@
-# LAY-03: one-click runtime install / preflight for Layered-Compact.
+# LAY-03: one-click runtime install / preflight for Layered-Pro.
 param(
     [switch]$CheckOnly,
     [switch]$Vram

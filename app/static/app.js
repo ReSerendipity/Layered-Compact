@@ -1,4 +1,4 @@
-/* Layered-Compact workbench UI.  No build step, no external dependencies. */
+/* Layered-Pro workbench UI.  No build step, no external dependencies. */
 (() => {
   "use strict";
 

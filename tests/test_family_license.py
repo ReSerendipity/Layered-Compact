@@ -1,4 +1,4 @@
-"""FAM-09：Layered-Compact 许可状态/接受/历史契约。"""
+"""FAM-09：Layered-Pro 许可状态/接受/历史契约。"""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def _client(tmp_path):
 def test_license_status_requires_first_acceptance(tmp_path):
     status = _client(tmp_path).get("/api/license/status").json()
     assert status["available"] is True
-    assert status["product"]["id"] == "layered-compact"
+    assert status["product"]["id"] == "layered-pro"
     assert status["needs_acceptance"] is True
 
 

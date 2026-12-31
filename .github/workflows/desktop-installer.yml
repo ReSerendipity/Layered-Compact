@@ -34,7 +34,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 150
     env:
-      PRODUCT: Layered-Compact
+      PRODUCT: Layered-Pro
       PYTHONUTF8: '1'
 
     steps:
@@ -109,7 +109,7 @@ jobs:
           $ver = "${{ steps.target.outputs.version }}"
           $sevenZa = $env:SEVEN_ZA
           $buildArgs = @('-Version', $ver, '-SkipSmoke')
-          if ($env:PRODUCT -ne 'DocScan-Swift') { $buildArgs += @('-SevenZipStandalone', $sevenZa) }
+          if ($env:PRODUCT -ne 'DocScan-Flash') { $buildArgs += @('-SevenZipStandalone', $sevenZa) }
           if ($env:PRODUCT -eq 'Subtitle-Flash') {
             $ffmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
             if (-not $ffmpeg) { throw 'Subtitle-Flash 需要 ffmpeg' }

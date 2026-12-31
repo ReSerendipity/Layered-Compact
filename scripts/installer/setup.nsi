@@ -1,4 +1,4 @@
-﻿; Layered-Compact 桌面版 NSIS 当前用户安装器
+﻿; Layered-Pro 桌面版 NSIS 当前用户安装器
 ; 编译：makensis /DAPP_VERSION=... /DSRC_DIR=... /DOUT_DIR=... /DSRC_DATA_DIR=... /DVOLUME_COUNT=... /DSRC_SHELL=... /DSRC_7ZA=... /DAPP_ICON=... /DESTIMATED_SIZE_KB=... /DPYVENV_VERSION=... setup.nsi
 ; 必须用 UTF-8 BOM 保存（含中文 DetailPrint / MessageBox）。
 Unicode true
@@ -11,18 +11,18 @@ ${Using:StrFunc} StrStr
 ${Using:StrFunc} UnStrStr
 ${Using:StrFunc} UnStrRep
 
-!define APP_NAME "Layered-Compact"
-!define APP_DISPLAY_NAME "Layered-Compact 图层拆分工作台"
-!define APP_EXE "Layered-Compact.exe"
-!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Layered-Compact"
-!define APP_REG_KEY "Software\Layered-Compact"
-!define USER_DATA_DIR "$LOCALAPPDATA\Layered-Compact"
-!define DATA_PREFIX "Layered-Compact-Data.7z"
+!define APP_NAME "Layered-Pro"
+!define APP_DISPLAY_NAME "Layered-Pro 图层拆分工作台"
+!define APP_EXE "Layered-Pro.exe"
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Layered-Pro"
+!define APP_REG_KEY "Software\Layered-Pro"
+!define USER_DATA_DIR "$LOCALAPPDATA\Layered-Pro"
+!define DATA_PREFIX "Layered-Pro-Data.7z"
 !define MODEL_DIR "$INSTDIR\app\models"
-!define UPDATE_RESULT "$LOCALAPPDATA\Layered-Compact\updates\${APP_VERSION}\installer-result-${APP_VERSION}.json"
+!define UPDATE_RESULT "$LOCALAPPDATA\Layered-Pro\updates\${APP_VERSION}\installer-result-${APP_VERSION}.json"
 
 !macro WriteFamilyUpdateResult SUCCESS MESSAGE
-  CreateDirectory "$LOCALAPPDATA\Layered-Compact\updates\${APP_VERSION}"
+  CreateDirectory "$LOCALAPPDATA\Layered-Pro\updates\${APP_VERSION}"
   FileOpen $9 "${UPDATE_RESULT}" w
   FileWrite $9 '{"success":${SUCCESS},"message":"${MESSAGE}","version":"${APP_VERSION}"}'
   FileClose $9
@@ -44,7 +44,7 @@ ${Using:StrFunc} UnStrRep
   !define VOLUME_COUNT 1
 !endif
 !ifndef SRC_SHELL
-  !error "缺少 -DSRC_SHELL=<Layered-Compact.exe 路径>"
+  !error "缺少 -DSRC_SHELL=<Layered-Pro.exe 路径>"
 !endif
 !ifndef SRC_7ZA
   !define SRC_7ZA "7za.exe"
@@ -165,7 +165,7 @@ FunctionEnd
 ; ---------- 安装 ----------
 Section "${APP_DISPLAY_NAME}" SEC_APP
   SetShellVarContext current
-  StrCpy $TOOLSDIR "$TEMP\layered-compact-installer"
+  StrCpy $TOOLSDIR "$TEMP\layered-pro-installer"
   RMDir /r "$TOOLSDIR"
   CreateDirectory "$TOOLSDIR"
 

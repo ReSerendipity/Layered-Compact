@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Layered-Compact 桌面版完整构建：runtime/venv 制备 → cargo 门禁 → staging → 冒烟 → 数据分卷 → NSIS → SHA256SUMS。
+  Layered-Pro 桌面版完整构建：runtime/venv 制备 → cargo 门禁 → staging → 冒烟 → 数据分卷 → NSIS → SHA256SUMS。
 
 .DESCRIPTION
   所有 target/staging/分卷/临时解包落构建根（默认 <仓库根>\build，可用 -BuildRoot 覆盖）：
@@ -178,7 +178,7 @@ $env:PYTHONUNBUFFERED = '1'
 $pythonVersion = (& (Join-Path $BasePython 'python.exe') -B -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')").Trim()
 
 Write-Host '=============================================='
-Write-Host " Layered-Compact 桌面版构建 v$Version"
+Write-Host " Layered-Pro 桌面版构建 v$Version"
 Write-Host " 仓库：$Root"
 Write-Host " 构建根：$BuildRoot"
 Write-Host " Python：$pythonVersion（$BasePython）"
@@ -409,7 +409,7 @@ if ($SkipCargoGates) {
     if ($r.Code -ne 0) { throw ("cargo build --release 失败（$($r.Code)），日志：$logDir\cargo-build.log`n" + (($r.Output | Select-Object -Last 15) -join "`n")) }
 }
 
-$shellExe = Join-Path $targetDir 'release\Layered-Compact.exe'
+$shellExe = Join-Path $targetDir 'release\Layered-Pro.exe'
 if (-not (Test-Path -LiteralPath $shellExe)) { throw "找不到壳产物：$shellExe" }
 $shellVersion = (Get-Item -LiteralPath $shellExe).VersionInfo.ProductVersion
 if ($shellVersion -ne $Version) { throw "壳 ProductVersion=$shellVersion 与主仓 $Version 不一致" }
@@ -421,8 +421,8 @@ Write-Step '[组装] staging（代码 + 官方仓库 + runtime/venv）'
     -StagingDir $stagingDir -Version $Version -Root $Root -RuntimeDir $runtimeDir `
     -SourceMode $SourceMode -PythonVersion $pythonVersion
 if ($LASTEXITCODE -ne 0) { throw "assemble_desktop_staging.ps1 失败（$LASTEXITCODE）" }
-Copy-Item -LiteralPath $shellExe -Destination (Join-Path $stagingDir 'Layered-Compact.exe') -Force
-$stagedShell = Join-Path $stagingDir 'Layered-Compact.exe'
+Copy-Item -LiteralPath $shellExe -Destination (Join-Path $stagingDir 'Layered-Pro.exe') -Force
+$stagedShell = Join-Path $stagingDir 'Layered-Pro.exe'
 if ((Get-Item -LiteralPath $stagedShell).VersionInfo.ProductVersion -ne $Version) { throw 'staging 壳 ProductVersion 不一致' }
 $stagingStats = Get-TreeStats $stagingDir
 Write-Host ("    · staging {0} 文件 / {1}" -f $stagingStats.Files, (Format-Size $stagingStats.Bytes))
@@ -445,7 +445,7 @@ if ($SkipSmoke) {
         if (Test-Path Env:$k) { Remove-Item "Env:$k" }
     }
 
-    $shellLog = Join-Path $smokeDir 'logs\layered-compact-shell.log'
+    $shellLog = Join-Path $smokeDir 'logs\layered-pro-shell.log'
     $process = Start-Process -FilePath $stagedShell -WorkingDirectory $stagingDir -PassThru
     $deadline = (Get-Date).AddSeconds(150)
     $readyLine = $null
@@ -506,7 +506,7 @@ if ($SkipSmoke) {
     $orphans = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -like "*$stagingDir*desktop_launch.py*" })
     if ($orphans.Count -gt 0) { throw "退出后仍有 $($orphans.Count) 个孤儿 python 进程" }
-    $exitLog = Select-String -LiteralPath $shellLog -Pattern 'Python 进程树已停止|Layered-Compact 壳已退出' -Encoding UTF8 -ErrorAction SilentlyContinue
+    $exitLog = Select-String -LiteralPath $shellLog -Pattern 'Python 进程树已停止|Layered-Pro 壳已退出' -Encoding UTF8 -ErrorAction SilentlyContinue
     if (-not $exitLog) { Write-Warning '壳日志未出现退出清理锚点（可能被强制终止）' }
     Write-Host '    · 退出后无孤儿 python 进程'
     Remove-Item Env:LAYERED_LOG_DIR, Env:LAYERED_WORKSPACE, Env:LAYERED_STARTUP_TIMEOUT_SECS, Env:PYTHONDONTWRITEBYTECODE -ErrorAction SilentlyContinue
@@ -539,8 +539,8 @@ if (-not $sevenZip) { throw '未找到 7z.exe' }
 $maxBytes = Convert-ToBytes $MaxPartBytes
 if ($maxBytes -gt 1900MB) { throw "单卷上限不得超过 1900MB（当前 $MaxPartBytes）" }
 
-$archiveBase = Join-Path $distDir 'Layered-Compact-Data.7z'
-$stale = @(Get-ChildItem -LiteralPath $distDir -Filter 'Layered-Compact-Data.7z.*' -File -ErrorAction SilentlyContinue)
+$archiveBase = Join-Path $distDir 'Layered-Pro-Data.7z'
+$stale = @(Get-ChildItem -LiteralPath $distDir -Filter 'Layered-Pro-Data.7z.*' -File -ErrorAction SilentlyContinue)
 foreach ($f in $stale) { Remove-Item -LiteralPath $f.FullName -Force }
 Push-Location $stagingDir
 try {
@@ -549,7 +549,7 @@ try {
 } finally {
     Pop-Location
 }
-$volumes = @(Get-ChildItem -LiteralPath $distDir -Filter 'Layered-Compact-Data.7z.*' -File | Sort-Object Name)
+$volumes = @(Get-ChildItem -LiteralPath $distDir -Filter 'Layered-Pro-Data.7z.*' -File | Sort-Object Name)
 if ($volumes.Count -eq 0) { throw '未生成任何数据分卷' }
 $firstVolume = $volumes[0].FullName
 $testRun = Invoke-Native -Exe $sevenZip -Arguments @('t', $firstVolume, '-bso0', '-bsp0')
@@ -568,7 +568,7 @@ if ($cacheHits.Count -gt 0) { throw "数据卷含字节码缓存/运行态端口
 Write-Host '    · 数据卷无 __pycache__/*.pyc/.server_port'
 
 # ------------------------------------------------------------ NSIS ----
-$setupExe = Join-Path $distDir "Layered-Compact-Setup-v$Version.exe"
+$setupExe = Join-Path $distDir "Layered-Pro-Setup-v$Version.exe"
 if ($SkipInstaller) {
     Write-Warning '跳过 NSIS 安装器（-SkipInstaller）'
 } else {

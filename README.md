@@ -1,7 +1,7 @@
-# Layered-Compact
+# Layered-Pro
 
-[![CI](https://img.shields.io/github/actions/workflow/status/ReSerendipity/Layered-Compact/ci.yml?branch=main)](https://github.com/ReSerendipity/Layered-Compact/actions/workflows/ci.yml)
-[![License](https://img.shields.io/github/license/ReSerendipity/Layered-Compact)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/ReSerendipity/Layered-Pro/ci.yml?branch=main)](https://github.com/ReSerendipity/Layered-Pro/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/ReSerendipity/Layered-Pro)](LICENSE)
 
 本地动漫插画**图层拆分 + PSD 导出**工作台。输入一张动漫插画，使用 See-Through（LayerDiff 3D + Marigold）拆成语义 RGBA 图层，在浏览器里编辑图层，并导出可 reopen 验证的 PNG/PSD。
 
@@ -35,13 +35,13 @@
 
 **工作台实拍（2026-12-14，真实运行界面；输入为程序化合成插画）**
 
-![DEMO 拆层：合成预览（含 DEMO ONLY 水印）与 7 个 DEMO_ 前缀图层](docs/assets/readme-layered-compact-01-demo-layers-20261214.png)
+![DEMO 拆层：合成预览（含 DEMO ONLY 水印）与 7 个 DEMO_ 前缀图层](docs/assets/readme-layered-pro-01-demo-layers-20261214.png)
 
-![PSD 导出 reopen 验证表：画布/层数/名称/bbox/可见性/alpha/合成采样等 10 项断言全 PASS](docs/assets/readme-layered-compact-02-psd-verify-20261214.png)
+![PSD 导出 reopen 验证表：画布/层数/名称/bbox/可见性/alpha/合成采样等 10 项断言全 PASS](docs/assets/readme-layered-pro-02-psd-verify-20261214.png)
 
-![真实拆层进行中：512 档 + group_offload，阶段「layerdiff · LayerDiff 3D 拆层中」](docs/assets/readme-layered-compact-03-real-running-20261214.png)
+![真实拆层进行中：512 档 + group_offload，阶段「layerdiff · LayerDiff 3D 拆层中」](docs/assets/readme-layered-pro-03-real-running-20261214.png)
 
-![真实拆层完成态：512×512 合成预览与 8 个真实命名图层（无 DEMO 标记）](docs/assets/readme-layered-compact-04-real-result-20261214.png)
+![真实拆层完成态：512×512 合成预览与 8 个真实命名图层（无 DEMO 标记）](docs/assets/readme-layered-pro-04-real-result-20261214.png)
 
 *图注：上两张为 DEMO 模式（程序化合成，非模型结果）：DEMO 预览带 `DEMO ONLY` 水印、7 个 `DEMO_` 图层；其 PSD 导出后自动 reopen，10 项结构断言全部 PASS。下两张为 2026-12-14 在本机以默认 **512 档 + group_offload** 真实运行 See-Through（LayerDiff 3D + Marigold）的结果：进行中截图显示阶段进度；完成后得到 8 个真实命名图层（headwear/tail/back hair/irides/eyelash/face/topwear/legwear），无 DEMO 标记。示例输入为程序化合成插画；画面不含本机路径等可识别元素。*
 
@@ -127,7 +127,7 @@ external\see-through\.venv\Scripts\python.exe scripts\run_seethrough_real.py `
 ## 6. 目录结构
 
 ```text
-Layered-Compact/
+Layered-Pro/
   app/                     # 业务后端：FastAPI、JobManager、任务/图层/PSD、官方引擎适配
     api.py                 # HTTP 路由、上传、图层编辑、导出
     main.py                # FastAPI 入口，只由 run 脚本绑定 127.0.0.1
@@ -276,7 +276,7 @@ HTTP 路径只省服务启动、提供 `jobs list/show/cancel` 跨命令共享�
 ## 12. 更新路线
 
 单一完整资产集路线：官网下载与客户端「检查更新」给同一套
-`Layered-Compact-Setup-v<version>.exe` + `Layered-Compact-Data.7z.001..NNN` + `SHA256SUMS`。
+`Layered-Pro-Setup-v<version>.exe` + `Layered-Pro-Data.7z.001..NNN` + `SHA256SUMS`。
 自更新链路：解析唯一 Setup、卷号连续的全部分卷与清单 → 下载到同一版本目录并逐文件校验 SHA256 →
 应用有序退出 → NSIS `/S` 静默安装 → 安装器按 `/RELAUNCH` 自动重启应用（第 7 步）。
 缺 Setup、缺 `.001`、卷号断号、缺 `SHA256SUMS` 或任一哈希不符都明确失败、不启动安装器，
@@ -298,8 +298,8 @@ HTTP 路径只省服务启动、提供 `jobs list/show/cancel` 跨命令共享�
 
 ## English
 
-Layered-Compact is a local layer-separation and PSD-export workbench for anime illustrations. It runs See-Through (LayerDiff 3D + Marigold) to split an image into semantic RGBA layers, lets you edit them in the browser, and exports PNG or a layered PSD that is re-opened and verified programmatically. The service binds 127.0.0.1 only. Start it with `.\run_dev.cmd` (http://127.0.0.1:8765); the CLI entry point is `app\integrated_app\cli.py`. The model code and multi-gigabyte weights are user-supplied: clone the official See-Through repository into `external/see-through`, install its dependencies in a separate environment, and place the LayerDiff 3D and Marigold checkpoints under `models/seethrough/`. Without those assets the app stays NOT_READY, and DEMO mode is clearly labeled as synthetic.
+Layered-Pro is a local layer-separation and PSD-export workbench for anime illustrations. It runs See-Through (LayerDiff 3D + Marigold) to split an image into semantic RGBA layers, lets you edit them in the browser, and exports PNG or a layered PSD that is re-opened and verified programmatically. The service binds 127.0.0.1 only. Start it with `.\run_dev.cmd` (http://127.0.0.1:8765); the CLI entry point is `app\integrated_app\cli.py`. The model code and multi-gigabyte weights are user-supplied: clone the official See-Through repository into `external/see-through`, install its dependencies in a separate environment, and place the LayerDiff 3D and Marigold checkpoints under `models/seethrough/`. Without those assets the app stays NOT_READY, and DEMO mode is clearly labeled as synthetic.
 
-![Real 512px layer separation result: composite preview and 8 named layers](docs/assets/readme-layered-compact-04-real-result-20261214.png)
+![Real 512px layer separation result: composite preview and 8 named layers](docs/assets/readme-layered-pro-04-real-result-20261214.png)
 
 *Caption: a real See-Through run at the default 512px tier with group offload on 2026-12-14 — the composite preview renders the model output, and the layer list shows 8 genuinely named layers (no DEMO markers). Input was a programmatically generated synthetic illustration; screenshot taken from the running local server.*

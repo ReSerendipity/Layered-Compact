@@ -2005,7 +2005,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "layered-compact-desktop"
+name = "layered-pro-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",

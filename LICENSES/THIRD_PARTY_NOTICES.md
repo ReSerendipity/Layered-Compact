@@ -1,4 +1,4 @@
-# Layered-Compact 第三方组件与模型声明
+# Layered-Pro 第三方组件与模型声明
 
 版本：1.0.0
 

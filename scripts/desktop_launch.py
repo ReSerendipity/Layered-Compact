@@ -16,24 +16,24 @@ from pathlib import Path
 
 
 def _print_runtime_paths(app_root: Path) -> None:
-    print(f"[Layered-Compact] 应用目录：{app_root}", flush=True)
+    print(f"[Layered-Pro] 应用目录：{app_root}", flush=True)
     print(
-        "[Layered-Compact] 工作区："
+        "[Layered-Pro] 工作区："
         + os.environ.get("LAYERED_WORKSPACE", str(app_root / "workspace")),
         flush=True,
     )
     print(
-        "[Layered-Compact] 官方仓库："
+        "[Layered-Pro] 官方仓库："
         + os.environ.get("LAYERED_SEETHROUGH_HOME", str(app_root / "external" / "see-through")),
         flush=True,
     )
     print(
-        "[Layered-Compact] 推理解释器："
+        "[Layered-Pro] 推理解释器："
         + os.environ.get("LAYERED_SEETHROUGH_PYTHON", "python"),
         flush=True,
     )
     for key in ("LAYERED_LAYERDIFF_PATH", "LAYERED_MARIGOLD_PATH"):
-        print(f"[Layered-Compact] {key}={os.environ.get(key, '(默认 app/models)')}", flush=True)
+        print(f"[Layered-Pro] {key}={os.environ.get(key, '(默认 app/models)')}", flush=True)
 
 
 def _port_file(app_root: Path) -> Path:
@@ -42,7 +42,7 @@ def _port_file(app_root: Path) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Layered-Compact 桌面壳后端启动器")
+    parser = argparse.ArgumentParser(description="Layered-Pro 桌面壳后端启动器")
     parser.add_argument("--host", required=True, help="监听地址（壳固定传 127.0.0.1）")
     parser.add_argument("--port", required=True, type=int, help="监听端口（由壳预分配）")
     args = parser.parse_args(argv)
@@ -63,11 +63,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         port_file.write_text(str(args.port), encoding="ascii")
     except OSError as exc:
-        print(f"[Layered-Compact] 警告：端口文件写入失败（{exc}），CLI 需用 --server 显式指定。", file=sys.stderr, flush=True)
+        print(f"[Layered-Pro] 警告：端口文件写入失败（{exc}），CLI 需用 --server 显式指定。", file=sys.stderr, flush=True)
 
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print(
-            f"[Layered-Compact] 警告：正在监听 {args.host}，服务将对网络可达；桌面壳只会传 127.0.0.1。",
+            f"[Layered-Pro] 警告：正在监听 {args.host}，服务将对网络可达；桌面壳只会传 127.0.0.1。",
             file=sys.stderr,
             flush=True,
         )
@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
 
         from app.main import app
     except Exception as exc:  # noqa: BLE001 - 打包 runtime 缺依赖时必须明确失败
-        print(f"[Layered-Compact] 启动失败：导入依赖异常（{exc}）", file=sys.stderr, flush=True)
+        print(f"[Layered-Pro] 启动失败：导入依赖异常（{exc}）", file=sys.stderr, flush=True)
         return 2
 
     try:

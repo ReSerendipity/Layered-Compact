@@ -1,8 +1,8 @@
 {
-  "name": "layered-compact-desktop",
+  "name": "layered-pro-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Layered-Compact 桌面应用壳（Tauri v2）",
+  "description": "Layered-Pro 桌面应用壳（Tauri v2）",
   "scripts": {
     "clean": "pwsh -NoProfile -File ../../../scripts/clean-build-artifacts.ps1 -Root . -Categories C,D,E,F -Mode Move",
     "tauri": "tauri",

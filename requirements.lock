@@ -1,4 +1,4 @@
-# LAY-03：Layered-Compact 直接依赖锁定（Python 3.12）
+# LAY-03：Layered-Pro 直接依赖锁定（Python 3.12）
 # 生成方式：.venv 内 importlib.metadata 读取实际版本；升级依赖时同步更新本文件。
 fastapi==0.165.0
 uvicorn==0.54.0

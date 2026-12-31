@@ -8,14 +8,14 @@
 
 配置 `scripts/nightly.json`：
 {
-  "project": "DocScan-Swift",
+  "project": "DocScan-Flash",
   "weights": ["models/xxx/model.safetensors"],
   "command": ["python", "scripts/infer.py", "--input", "{input}", "--output", "{output}", "--seed", "{seed}"],
   "samples": [{"input": "samples/a.png", "output": "out/a.png", "reference": "samples/a.ref.png"}],
   "repeats": 3,
   "timeout_sec": 600,
   "metrics": ["psnr", "ssim"],
-  "issue_repo": "ReSerendipity/DocScan-Swift"
+  "issue_repo": "ReSerendipity/DocScan-Flash"
 }
 
 状态：READY / BLOCKED-GPU（缺权重）/ BLOCKED-CONFIG（命令或样本为空）。

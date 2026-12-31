@@ -1,4 +1,4 @@
-# Layered-Compact 模型许可矩阵
+# Layered-Pro 模型许可矩阵
 
 - license_version: `1.0.0`
 - eula_version: `1.0.0`

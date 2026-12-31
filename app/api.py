@@ -1,4 +1,4 @@
-"""HTTP API for the local Layered-Compact workbench."""
+"""HTTP API for the local Layered-Pro workbench."""
 from __future__ import annotations
 
 import copy

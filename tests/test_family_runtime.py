@@ -15,6 +15,6 @@ RUNTIME_MANIFEST = ROOT / "runtimes" / "see-through" / "runtime.json"
 def test_see_through_runtime_manifest_is_valid():
     manifest = load_manifest(RUNTIME_MANIFEST)
     assert manifest.engine == "see-through"
-    assert manifest.project == "Layered-Compact"
+    assert manifest.project == "Layered-Pro"
     assert {item.id for item in manifest.weights} >= {"layerdiff", "marigold"}
     assert "layer_decomposition" in manifest.capabilities

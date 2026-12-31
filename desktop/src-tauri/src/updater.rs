@@ -1,12 +1,12 @@
 //! 完整资产集更新路线：Setup + 全部分卷 + SHA256SUMS。
 //!
-//! NSIS 安装器运行期强制要求同目录 `Layered-Compact-Data.7z.001..NNN`，
+//! NSIS 安装器运行期强制要求同目录 `Layered-Pro-Data.7z.001..NNN`，
 //! 只下载 Setup 会在安装阶段因缺卷 Abort。因此 Release 资产集契约为：
 //! - 唯一 `<App>-Setup-v<version>.exe`
 //! - `<App>-Data.7z.001..NNN`（卷号从 001 起连续，缺卷/断号即失败）
 //! - `SHA256SUMS`（覆盖 Setup 与全部分卷，任一缺失/哈希不符即失败）
 //!
-//! 下载统一落 `%LOCALAPPDATA%\Layered-Compact\updates\<version>`：先写 `.part`，
+//! 下载统一落 `%LOCALAPPDATA%\Layered-Pro\updates\<version>`：先写 `.part`，
 //! 磁盘逐文件校验 SHA256 通过后才原子改名；全部通过后才以 `/S /RELAUNCH`
 //! 启动安装器，事件在进程退出前发完。
 //!
@@ -25,7 +25,7 @@ use std::process::Command;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
-const DEFAULT_REPO: &str = "ReSerendipity/Layered-Compact";
+const DEFAULT_REPO: &str = "ReSerendipity/Layered-Pro";
 
 /// FAM-12：更新 API 源可配置，只接受 https 或本机回环。
 fn family_normalize_base(raw: &str) -> Option<String> {
@@ -42,13 +42,13 @@ fn family_api_base() -> String {
 fn latest_release_url() -> String {
     format!("{}/repos/{}/releases/latest", family_api_base(), repo_slug())
 }
-const USER_AGENT: &str = "Layered-Compact-Updater/1.0";
+const USER_AGENT: &str = "Layered-Pro-Updater/1.0";
 const SUMS_NAME: &str = "SHA256SUMS";
 const SUMS_SIG_NAME: &str = crate::family_update::SUMS_SIG_NAME;
 /// Setup 资产模板：只认这一个完整安装包名。
-pub const ASSET_TEMPLATE: &str = "Layered-Compact-Setup-v{version}.exe";
+pub const ASSET_TEMPLATE: &str = "Layered-Pro-Setup-v{version}.exe";
 /// 数据分卷前缀：后缀必须是三位卷号（001..NNN）。
-pub const DATA_PREFIX: &str = "Layered-Compact-Data.7z.";
+pub const DATA_PREFIX: &str = "Layered-Pro-Data.7z.";
 
 /// Release 中的一个下载资产（前端据此展示与回传）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -354,7 +354,7 @@ pub fn check_update() -> std::result::Result<Option<UpdateInfo>, String> {
     }
 }
 
-/// 版本下载目录：`%LOCALAPPDATA%\Layered-Compact\updates\<version>`（可用环境变量覆盖）。
+/// 版本下载目录：`%LOCALAPPDATA%\Layered-Pro\updates\<version>`（可用环境变量覆盖）。
 fn updates_dir(version: &str) -> Result<PathBuf> {
     if version.is_empty()
         || !version
@@ -370,7 +370,7 @@ fn updates_dir(version: &str) -> Result<PathBuf> {
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
-            Path::new(&local).join("Layered-Compact").join("updates")
+            Path::new(&local).join("Layered-Pro").join("updates")
         });
     let dir = root.join(version);
     std::fs::create_dir_all(&dir)
@@ -791,7 +791,7 @@ mod tests {
 
     #[test]
     fn asset_name_is_full_installer_only() {
-        assert_eq!(asset_name("0.1.0"), "Layered-Compact-Setup-v0.1.0.exe");
+        assert_eq!(asset_name("0.1.0"), "Layered-Pro-Setup-v0.1.0.exe");
         let name = asset_name("1.2.3");
         assert!(!name.contains("delta"));
         assert!(!name.contains("incremental"));
@@ -809,7 +809,7 @@ mod tests {
     fn verify_sha256_accepts_hash_only_and_hash_with_filename() {
         let actual = "aabbccdd";
         assert!(verify_sha256(actual, "AABBCCDD").is_ok());
-        assert!(verify_sha256(actual, "aabbccdd  Layered-Compact-Setup-v0.1.0.exe").is_ok());
+        assert!(verify_sha256(actual, "aabbccdd  Layered-Pro-Setup-v0.1.0.exe").is_ok());
         assert!(verify_sha256(actual, "deadbeef").is_err());
         assert!(verify_sha256(actual, "").is_err());
     }
@@ -831,7 +831,7 @@ mod tests {
     fn resolve_assets_accepts_complete_set_and_ignores_noise() {
         let mut names = complete_names("0.2.0");
         names.push("app-v0.2.0.zip".to_string());
-        names.push("Layered-Compact-Setup-v0.2.0.exe.sha256".to_string());
+        names.push("Layered-Pro-Setup-v0.2.0.exe.sha256".to_string());
         let refs = names_as_refs(&names);
         let info = resolve_assets(fake_release("0.2.0", &refs)).unwrap();
 
@@ -956,19 +956,19 @@ mod tests {
         let first = "a".repeat(64);
         let second = "b".repeat(64);
         let text = format!(
-            "{first}  Layered-Compact-Setup-v0.1.0.exe\r\n# comment\r\n{second} *Layered-Compact-Data.7z.001\r\n"
+            "{first}  Layered-Pro-Setup-v0.1.0.exe\r\n# comment\r\n{second} *Layered-Pro-Data.7z.001\r\n"
         );
         let manifest = parse_sums(&text).unwrap();
         assert_eq!(manifest.len(), 2);
         assert_eq!(
             manifest
-                .get("Layered-Compact-Setup-v0.1.0.exe")
+                .get("Layered-Pro-Setup-v0.1.0.exe")
                 .map(String::as_str),
             Some(first.as_str())
         );
         assert_eq!(
             manifest
-                .get("Layered-Compact-Data.7z.001")
+                .get("Layered-Pro-Data.7z.001")
                 .map(String::as_str),
             Some(second.as_str())
         );

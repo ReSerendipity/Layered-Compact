@@ -111,7 +111,7 @@ def check_repository(root: Path | str, *, tag: str | None = None) -> VersionChec
 
     for candidate in (
         repo / "app" / "__init__.py",
-        repo / "docscan_swift" / "__init__.py",
+        repo / "docscan_flash" / "__init__.py",
         repo / "subtitle_flash" / "__init__.py",
     ):
         text = _read(candidate)

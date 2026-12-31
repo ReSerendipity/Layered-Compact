@@ -1,5 +1,5 @@
 {
-  "project": "Layered-Compact",
+  "project": "Layered-Pro",
   "weights": [
     "models/seethrough/layerdiff3d/unet/diffusion_pytorch_model.safetensors"
   ],
@@ -11,5 +11,5 @@
     "psnr",
     "ssim"
   ],
-  "issue_repo": "ReSerendipity/Layered-Compact"
+  "issue_repo": "ReSerendipity/Layered-Pro"
 }

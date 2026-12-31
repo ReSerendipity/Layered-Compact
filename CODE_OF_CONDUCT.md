@@ -1,4 +1,4 @@
-# 行为准则 — Layered-Compact
+# 行为准则 — Layered-Pro
 
 ## 我们的承诺
 

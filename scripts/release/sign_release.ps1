@@ -1,7 +1,7 @@
-# FAM-07：用 SSH Ed25519 给 Layered-Compact 发布清单签名（Windows 自带 ssh-keygen）
+# FAM-07：用 SSH Ed25519 给 Layered-Pro 发布清单签名（Windows 自带 ssh-keygen）
 # 用法：
 #   $env:FAMILY_RELEASE_KEY = "C:\keys\family-release-ssh"
-#   .\scripts\release\sign_release.ps1 -DistDir .\dist -Files Layered-Compact-Setup-v0.2.0.exe,Layered-Compact-Data.7z.001,Layered-Compact-Data.7z.002
+#   .\scripts\release\sign_release.ps1 -DistDir .\dist -Files Layered-Pro-Setup-v0.2.0.exe,Layered-Pro-Data.7z.001,Layered-Pro-Data.7z.002
 param(
   [Parameter(Mandatory = $true)][string]$DistDir,
   [Parameter(Mandatory = $true)][string[]]$Files

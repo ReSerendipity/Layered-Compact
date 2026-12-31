@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 ReSerendipity
 # SPDX-License-Identifier: Apache-2.0
-"""Layered-Compact 统一命令行入口。
+"""Layered-Pro 统一命令行入口。
 
 用法:
     layered --help
@@ -72,7 +72,7 @@ def _add_job_params(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="layered",
-        description="Layered-Compact CLI（本地动漫插画图层拆分与 PSD 导出）",
+        description="Layered-Pro CLI（本地动漫插画图层拆分与 PSD 导出）",
     )
     parser.add_argument("--version", action="version", version=f"layered {APP_VERSION}")
     parser.add_argument("--server", default=None, help="复用常驻服务地址（全局）")

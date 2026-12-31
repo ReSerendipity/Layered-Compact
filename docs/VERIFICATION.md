@@ -89,7 +89,7 @@ Checks (all true):
 
 1. `/api/health` status `ok`; mode `CODE_READY_MODEL_UNTESTED`; See-Through
    `NOT_READY`, DEMO `READY`.
-2. `GET /` contains `Layered-Compact`.
+2. `GET /` contains `Layered-Pro`.
 3. `/api/models` reports See-Through `NOT_READY` with missing repo/weights
    hints.
 4. Upload 512×512 PNG succeeds (201).

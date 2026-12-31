@@ -387,7 +387,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-// ===== 日志：stdout + logs/layered-compact-shell.log（5MB × 3 滚动）=====
+// ===== 日志：stdout + logs/layered-pro-shell.log（5MB × 3 滚动）=====
 
 const SHELL_LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 const SHELL_LOG_BACKUPS: u32 = 3;
@@ -461,7 +461,7 @@ impl log::Log for DualLogger {
 static LOGGER: OnceLock<Arc<DualLogger>> = OnceLock::new();
 
 fn init_logging() {
-    let file = paths::log_dir().join("layered-compact-shell.log");
+    let file = paths::log_dir().join("layered-pro-shell.log");
     if let Some(parent) = file.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -516,7 +516,7 @@ fn main() {
                 if let Err(e) = proc.stop() {
                     log::warn!("退出清理 Python 进程失败：{e:#}");
                 }
-                log::info!("Layered-Compact 壳已退出");
+                log::info!("Layered-Pro 壳已退出");
             }
         });
 }

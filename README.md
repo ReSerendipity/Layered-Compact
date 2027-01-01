@@ -47,11 +47,11 @@
 
 ## 3. 快速开始（无需权重）
 
-前置：Windows + Python 3.12（本项目在 `C:\Python312\python.exe` 下验证）。
+前置：Windows + Python 3.12（`python` 命令指向 Python 3.12 即可）。
 
 ```powershell
 cd <仓库根>
-C:\Python312\python.exe -m venv .venv
+python -m venv .venv
 .venv\Scripts\python.exe -m pip install -U pip
 .venv\Scripts\pip.exe install -r requirements.txt
 .\run_dev.cmd

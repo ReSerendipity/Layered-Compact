@@ -45,6 +45,9 @@ desktop/src-tauri/target/
 desktop/src-tauri/gen/
 
 
+# Qoder 本地工作区（IDE/Agent 运行态，不入库）
+.qoder/
+
 # 仅本地容器与 agent 契约（governance §7/§13.1）
 AGENTS.md
 /local/*

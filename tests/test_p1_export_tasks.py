@@ -26,6 +26,20 @@ def _demo_job(client):
     raise AssertionError("demo job did not finish")
 
 
+def test_export_suffix_comes_from_whitelist():
+    """CWE-22 回归：落盘后缀只来自固定白名单，未知格式直接拒绝，不把请求值拼进路径。"""
+    import pytest
+
+    from app.api import _export_suffix
+    from app.errors import ValidationError
+
+    assert _export_suffix("png") == "png"
+    assert _export_suffix("psd") == "psd"
+    for bad in ("", "exe", "PNG", "../evil", "png/../../x"):
+        with pytest.raises(ValidationError):
+            _export_suffix(bad)
+
+
 def test_background_psd_export_reports_progress(client):
     job = _demo_job(client)
     created = client.post(f"/api/jobs/{job['job_id']}/exports", json={"format": "psd"})

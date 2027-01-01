@@ -648,6 +648,15 @@ def _validate_export_png(path: Path) -> None:
         ) from exc
 
 
+def _export_suffix(fmt: str) -> str:
+    """把导出格式映射为固定的落盘后缀；请求值只用于比对，绝不直接拼进文件路径（CWE-22）。"""
+    if fmt == "png":
+        return "png"
+    if fmt == "psd":
+        return "psd"
+    raise ValidationError(f"不支持的导出格式: {fmt}")
+
+
 def _perform_export(job, fmt: str, progress=None) -> dict:
     """同步执行一次导出；progress(percent, message) 供后台任务回报。"""
     report = progress or (lambda percent, message: None)
@@ -659,7 +668,8 @@ def _perform_export(job, fmt: str, progress=None) -> dict:
     artifact_dir.mkdir(parents=True, exist_ok=True)
     prefix = "DEMO_" if demo else ""
     unique = uuid.uuid4().hex
-    filename = f"{prefix}layered_{job.id}_{unique}.{fmt}"
+    suffix = _export_suffix(fmt)
+    filename = f"{prefix}layered_{job.id}_{unique}.{suffix}"
     path = artifact_dir / filename
     fd, raw_tmp = tempfile.mkstemp(prefix=f".{filename}.", suffix=".tmp", dir=artifact_dir)
     os.close(fd)

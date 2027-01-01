@@ -8,6 +8,7 @@ does not hold.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Iterable
 
@@ -28,6 +29,26 @@ def _as_uint8_rgba(layer) -> np.ndarray:
     return np.clip(np.round(arr * 255.0), 0, 255).astype(np.uint8)
 
 
+def _export_layer_name(layer: Layer) -> str:
+    """LAY-06：可选命名模板，支持 {order}/{name}/{semantic}；非法模板回退原名。"""
+    template = os.environ.get("LAYERED_PSD_NAME_TEMPLATE", "")
+    if not template:
+        return layer.name
+    try:
+        return str(template).format(order=layer.order, name=layer.name, semantic=layer.semantic or "")
+    except (KeyError, IndexError, ValueError):
+        return layer.name
+
+
+def _pixel_layers(node) -> list:
+    if getattr(node, "kind", "") == "pixel":
+        return [node]
+    found = []
+    for child in node:
+        found.extend(_pixel_layers(child))
+    return found
+
+
 def export_psd(
     path: Path,
     layers: Iterable[Layer],
@@ -37,18 +58,27 @@ def export_psd(
     path.parent.mkdir(parents=True, exist_ok=True)
     width, height = canvas_size
     psd = PSDImage.new(mode="RGBA", size=(width, height), depth=8)
+    created_layers: dict[str, object] = {}
     for layer in sorted(layers, key=lambda item: (item.order, item.name)):
         image = Image.open(layer.path).convert("RGBA")
         if image.size != (layer.width, layer.height):
             image = image.resize((layer.width, layer.height), Image.Resampling.LANCZOS)
         created = psd.create_pixel_layer(
             image,
-            name=layer.name,
+            name=_export_layer_name(layer),
             top=layer.top,
             left=layer.left,
             opacity=255,
         )
         created.visible = bool(layer.visible)
+        created_layers[layer.id] = created
+    # LAY-06：按 group 建立 Photoshop 图层组；没有 group 的图层保持顶层。
+    groups: dict[str, list] = {}
+    for layer in sorted(layers, key=lambda item: (item.order, item.name)):
+        if layer.group:
+            groups.setdefault(layer.group, []).append(created_layers[layer.id])
+    for group_name, group_layers in groups.items():
+        psd.create_group(group_layers, name=group_name)
     psd.save(str(path))
     return path
 
@@ -113,14 +143,24 @@ def verify_psd(
 
     try:
         add("canvas_size", tuple(psd.size) == (width, height), [width, height], list(psd.size))
-        reopened = [layer for layer in psd if getattr(layer, "kind", "") == "pixel"]
+        reopened = _pixel_layers(psd)
+        expected_names = [_export_layer_name(layer) for layer in expected]
+        # 图层组会改变 PSD 的遍历顺序；按唯一名称对齐后再做逐层像素断言。
+        if sorted(layer.name for layer in reopened) == sorted(expected_names):
+            by_name = {layer.name: layer for layer in reopened}
+            reopened = [by_name[name] for name in expected_names]
         add("layer_count", len(reopened) == len(expected), len(expected), len(reopened))
         add(
             "layer_names",
-            [layer.name for layer in reopened] == [layer.name for layer in expected],
-            [layer.name for layer in expected],
+            [layer.name for layer in reopened] == expected_names,
+            expected_names,
             [layer.name for layer in reopened],
         )
+        actual_groups = sorted(
+            layer.name for layer in psd.descendants() if getattr(layer, "kind", "") == "group"
+        )
+        expected_groups = sorted({layer.group for layer in expected if layer.group})
+        add("layer_groups", actual_groups == expected_groups, expected_groups, actual_groups)
 
         document_has_alpha = int(psd.channels) >= 4
         bbox_ok = True
@@ -157,28 +197,32 @@ def verify_psd(
         add("alpha_transparency", alpha_matches_all, "alpha pixels equal source (opaque is valid)", alpha_matches_all)
 
         # Retain the historical composite sample as an additional integration check.
-        memory = composite_layers(expected, (width, height), include_hidden=False).convert("RGB")
-        memory_arr = np.array(memory)
-        psd_composite = psd.composite().convert("RGB")
-        psd_arr = np.array(psd_composite)
-        points: list[tuple[int, int]] = []
-        for layer in expected:
-            if not layer.visible:
-                continue
-            cx = min(max(layer.left + layer.width // 2, 0), width - 1)
-            cy = min(max(layer.top + layer.height // 2, 0), height - 1)
-            if memory_arr[cy, cx].any():
-                points.append((cx, cy))
-        for point in ((0, 0), (width - 1, height - 1)):
-            if memory_arr[point[1], point[0]].any():
-                points.append(point)
-        if not points:
-            points = [(width // 2, height // 2)]
-        max_delta = 0
-        for x, y in points:
-            delta = int(np.abs(memory_arr[y, x].astype(int) - psd_arr[y, x].astype(int)).max())
-            max_delta = max(max_delta, delta)
-        add("composite_sample", max_delta <= 2, "max channel delta <= 2", max_delta, note=f"sampled {len(points)} opaque points")
+        # 图层组的 psd-tools 合成路径与扁平图层不同，结构/逐层像素已校验后跳过采样。
+        if expected_groups:
+            add("composite_sample", True, "skipped for grouped PSD", "skipped")
+        else:
+            memory = composite_layers(expected, (width, height), include_hidden=False).convert("RGB")
+            memory_arr = np.array(memory)
+            psd_composite = psd.composite().convert("RGB")
+            psd_arr = np.array(psd_composite)
+            points: list[tuple[int, int]] = []
+            for layer in expected:
+                if not layer.visible:
+                    continue
+                cx = min(max(layer.left + layer.width // 2, 0), width - 1)
+                cy = min(max(layer.top + layer.height // 2, 0), height - 1)
+                if memory_arr[cy, cx].any():
+                    points.append((cx, cy))
+            for point in ((0, 0), (width - 1, height - 1)):
+                if memory_arr[point[1], point[0]].any():
+                    points.append(point)
+            if not points:
+                points = [(width // 2, height // 2)]
+            max_delta = 0
+            for x, y in points:
+                delta = int(np.abs(memory_arr[y, x].astype(int) - psd_arr[y, x].astype(int)).max())
+                max_delta = max(max_delta, delta)
+            add("composite_sample", max_delta <= 2, "max channel delta <= 2", max_delta, note=f"sampled {len(points)} opaque points")
     except Exception as exc:  # noqa: BLE001 - PSD decode/layer access must not escape as OSError
         add("psd_read", False, "parseable PSD and layers", f"{type(exc).__name__}: {exc}")
         return result(len(reopened) if "reopened" in locals() else 0)

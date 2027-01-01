@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Layered-Compact 正在启动</title>
+<title>Layered-Pro 正在启动</title>
 <style>
   :root {
     color-scheme: dark;
@@ -83,7 +83,7 @@
     <div class="brand">
       <span class="mark">LC</span>
       <div>
-        <h1>Layered-Compact</h1>
+        <h1>Layered-Pro</h1>
         <p>本地动漫插画图层拆分 · 图片不出本机</p>
       </div>
     </div>
@@ -236,7 +236,7 @@
 
     async function boot() {
       if (!bridge || !bridge.isTauri) {
-        $("statusText").textContent = "请通过 Layered-Compact 桌面应用启动";
+        $("statusText").textContent = "请通过 Layered-Pro 桌面应用启动";
         $("spinner").hidden = true;
         return;
       }

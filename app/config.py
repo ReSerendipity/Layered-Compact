@@ -12,7 +12,7 @@ from typing import Any
 
 import yaml
 
-APP_NAME = "Layered-Compact"
+APP_NAME = "Layered-Pro"
 APP_VERSION = "0.1.0"
 STATUS_LABEL = "CODE_READY_MODEL_UNTESTED"
 
@@ -27,6 +27,12 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MIN_IMAGE_DIM = 64
 MAX_IMAGE_DIM = 4096
 MAX_IMAGE_PIXELS = 16_000_000
+
+# LAY-02: uploads/artifacts are a bounded cache, not an unbounded directory.
+UPLOAD_TTL_SECONDS = int(os.environ.get("LAYERED_UPLOAD_TTL_SECONDS", 24 * 3600))
+MAX_UPLOADS = int(os.environ.get("LAYERED_MAX_UPLOADS", 200))
+ARTIFACT_TTL_SECONDS = int(os.environ.get("LAYERED_ARTIFACT_TTL_SECONDS", 24 * 3600))
+MAX_ARTIFACTS = int(os.environ.get("LAYERED_MAX_ARTIFACTS", 500))
 
 ALLOWED_FORMATS = {"PNG", "JPEG"}
 ALLOWED_SUFFIXES = {".png", ".jpg", ".jpeg"}

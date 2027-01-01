@@ -129,7 +129,7 @@ def run_checks(models_root: Path) -> int:
 
             index = client.get(f"{BASE}/")
             summary["checks"].append(
-                {"name": "index_html", "ok": index.status_code == 200 and "Layered-Compact" in index.text}
+                {"name": "index_html", "ok": index.status_code == 200 and "Layered-Pro" in index.text}
             )
 
             models = client.get(f"{BASE}/api/models").json()

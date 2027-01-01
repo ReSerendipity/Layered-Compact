@@ -3,16 +3,16 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// 用户级应用目录：`%LOCALAPPDATA%\Layered-Compact`。
+/// 用户级应用目录：`%LOCALAPPDATA%\Layered-Pro`。
 ///
 /// 纯函数便于测试：传入 `None` 时回退临时目录（仅在异常环境兜底）。
 pub fn local_app_dir_with(base: Option<OsString>) -> PathBuf {
     base.map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("Layered-Compact")
+        .join("Layered-Pro")
 }
 
-/// 当前用户的 `%LOCALAPPDATA%\Layered-Compact`。
+/// 当前用户的 `%LOCALAPPDATA%\Layered-Pro`。
 pub fn local_app_dir() -> PathBuf {
     local_app_dir_with(std::env::var_os("LOCALAPPDATA"))
 }
@@ -25,12 +25,12 @@ pub fn env_path(name: &str, fallback: PathBuf) -> PathBuf {
     }
 }
 
-/// 上传/任务/产物工作区：`%LOCALAPPDATA%\Layered-Compact\workspace`，`LAYERED_WORKSPACE` 覆盖。
+/// 上传/任务/产物工作区：`%LOCALAPPDATA%\Layered-Pro\workspace`，`LAYERED_WORKSPACE` 覆盖。
 pub fn workspace_dir() -> PathBuf {
     env_path("LAYERED_WORKSPACE", local_app_dir().join("workspace"))
 }
 
-/// 壳与 Python 日志目录：`%LOCALAPPDATA%\Layered-Compact\logs`，`LAYERED_LOG_DIR` 覆盖。
+/// 壳与 Python 日志目录：`%LOCALAPPDATA%\Layered-Pro\logs`，`LAYERED_LOG_DIR` 覆盖。
 pub fn log_dir() -> PathBuf {
     env_path("LAYERED_LOG_DIR", local_app_dir().join("logs"))
 }
@@ -73,8 +73,10 @@ mod tests {
 
     #[test]
     fn local_app_dir_appends_product_folder() {
-        let p = local_app_dir_with(Some(OsString::from(r"C:\Users\demo\AppData\Local")));
-        assert_eq!(p, PathBuf::from(r"C:\Users\demo\AppData\Local\Layered-Compact"));
+        // 合成基目录（含空格与层级），避免写死机器形态绝对路径。
+        let base = std::env::temp_dir().join("Synthetic User");
+        let p = local_app_dir_with(Some(base.clone().into_os_string()));
+        assert_eq!(p, base.join("Layered-Pro"));
     }
 
     #[test]

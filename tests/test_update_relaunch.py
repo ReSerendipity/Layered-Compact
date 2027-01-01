@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,8 +16,8 @@ MAIN = ROOT / "desktop" / "src-tauri" / "src" / "main.rs"
 def test_rust_updater_complete_asset_contract() -> None:
     text = UPDATER.read_text(encoding="utf-8")
     # 资产契约：唯一 Setup + 三位卷号分卷 + SHA256SUMS。
-    assert 'ASSET_TEMPLATE: &str = "Layered-Compact-Setup-v{version}.exe"' in text
-    assert 'DATA_PREFIX: &str = "Layered-Compact-Data.7z."' in text
+    assert 'ASSET_TEMPLATE: &str = "Layered-Pro-Setup-v{version}.exe"' in text
+    assert 'DATA_PREFIX: &str = "Layered-Pro-Data.7z."' in text
     assert 'SUMS_NAME: &str = "SHA256SUMS"' in text
     assert "fn plan_assets" in text
     assert "fn volume_index" in text
@@ -98,11 +99,12 @@ def test_ci_workflow_complete_assets_contract() -> None:
     wf = (ROOT / ".github" / "workflows" / "verify-relaunch.yml").read_text(encoding="utf-8")
     assert "'/S','/RELAUNCH'" in wf
     assert "gh release download $tag --repo" in wf  # checkout + --repo 双保险
-    assert "uses: actions/checkout@v4" in wf
-    assert '--pattern "Layered-Compact-Setup-v$ver.exe"' in wf
-    assert '--pattern "Layered-Compact-Data.7z.*"' in wf
+    # Supply-chain policy pins actions to a 40-hex SHA; keep accepting a plain tag too.
+    assert re.search(r"uses: actions/checkout@(v\d+|[0-9a-f]{40})", wf)
+    assert '--pattern "Layered-Pro-Setup-v$ver.exe"' in wf
+    assert '--pattern "Layered-Pro-Data.7z.*"' in wf
     assert '--pattern "SHA256SUMS"' in wf
-    assert "Layered-Compact-Data.7z.{0:D3}" in wf  # 卷号连续性断言
+    assert "Layered-Pro-Data.7z.{0:D3}" in wf  # 卷号连续性断言
     assert "Get-FileHash" in wf  # 逐文件哈希
     assert "SHA256SUMS 未列出必需资产" in wf
     assert "$appPid" in wf  # $pid 是 PowerShell 只读变量

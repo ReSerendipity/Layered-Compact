@@ -1,4 +1,4 @@
-"""HTTP API for the local Layered-Compact workbench."""
+"""HTTP API for the local Layered-Pro workbench."""
 from __future__ import annotations
 
 import copy
@@ -8,8 +8,11 @@ import io
 import os
 import tempfile
 import threading
+import time
 import uuid
-from dataclasses import dataclass
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -25,13 +28,17 @@ from app.config import (
     APP_NAME,
     APP_VERSION,
     ARTIFACT_DIR,
+    ARTIFACT_TTL_SECONDS,
     JOB_DIR,
+    MAX_ARTIFACTS,
     MAX_IMAGE_DIM,
     MAX_IMAGE_PIXELS,
     MAX_UPLOAD_BYTES,
+    MAX_UPLOADS,
     MIN_IMAGE_DIM,
     STATUS_LABEL,
     UPLOAD_DIR,
+    UPLOAD_TTL_SECONDS,
     WORKSPACE,
     ensure_dirs,
 )
@@ -63,7 +70,7 @@ ensure_dirs()
 registry = ModelRegistry()
 seethrough_adapter = SeeThroughAdapter(registry)
 marigold_adapter = MarigoldAdapter(registry)
-job_manager = JobManager(JobRunner(registry, seethrough_adapter, marigold_adapter))
+job_manager = JobManager(JobRunner(registry, seethrough_adapter, marigold_adapter), work_root=JOB_DIR)
 
 router = APIRouter(prefix="/api")
 _state_lock = threading.RLock()
@@ -82,6 +89,7 @@ class UploadRecord:
     sha256: str
     role: str
     original_name: str
+    created_at: float = field(default_factory=time.time)
 
     def public(self) -> dict:
         return {
@@ -107,6 +115,7 @@ class ArtifactRecord:
     job_id: str
     format: str
     verification: dict | None = None
+    created_at: float = field(default_factory=time.time)
 
     def public(self) -> dict:
         return {
@@ -123,7 +132,7 @@ class ArtifactRecord:
 
 # --------------------------------------------------------------------------- schemas
 class JobParams(BaseModel):
-    resolution: Literal[512, 768, 1024, 1280] = 1280
+    resolution: Literal[512, 768, 1024, 1280] = 512
     steps: int = Field(30, ge=10, le=60)
     seed: int = Field(42, ge=0, le=2_147_483_647)
     low_vram_mode: Literal["bf16", "group_offload", "nf4", "blockswap"] = "bf16"
@@ -141,9 +150,16 @@ class JobCreate(BaseModel):
     params: JobParams = Field(default_factory=JobParams)
 
 
+class JobBatchCreate(BaseModel):
+    upload_ids: list[str] = Field(min_length=1, max_length=8)
+    mode: Literal["demo", "seethrough"] = "demo"
+    params: JobParams = Field(default_factory=JobParams)
+
+
 class LayerPatch(BaseModel):
     name: str | None = None
     visible: bool | None = None
+    group: str | None = None
 
 
 class OrderRequest(BaseModel):
@@ -154,8 +170,100 @@ class ExportRequest(BaseModel):
     format: Literal["png", "psd"]
 
 
+class PngBatchRequest(BaseModel):
+    scope: Literal["layers", "composite"] = "layers"
+    include_hidden: bool = False
+
+
+@dataclass
+class ExportTask:
+    """LAY-04：后台导出任务，进度只在内存；进程重启后视为中断。"""
+
+    export_id: str
+    job_id: str
+    format: str
+    status: str = "pending"
+    progress: int = 0
+    message: str = "等待开始"
+    artifact: dict | None = None
+    error: dict | None = None
+    cancel_requested: bool = False
+
+    def public(self) -> dict:
+        return {
+            "export_id": self.export_id,
+            "job_id": self.job_id,
+            "format": self.format,
+            "status": self.status,
+            "progress": self.progress,
+            "message": self.message,
+            "artifact": self.artifact,
+            "error": self.error,
+        }
+
+
+_EXPORT_TASKS: dict[str, ExportTask] = {}
+_EXPORT_LOCK = threading.Lock()
+_EXPORT_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="layered-export")
+
+
 # --------------------------------------------------------------------------- helpers
+def _prune_state(now: float | None = None) -> None:
+    """Drop expired / overflow uploads and artifacts, deleting their files too."""
+    current = time.time() if now is None else float(now)
+    removed_uploads: list[Path] = []
+    removed_artifacts: list[Path] = []
+    with _state_lock:
+        for bucket, ttl, limit, removed in (
+            (_uploads, UPLOAD_TTL_SECONDS, MAX_UPLOADS, removed_uploads),
+            (_artifacts, ARTIFACT_TTL_SECONDS, MAX_ARTIFACTS, removed_artifacts),
+        ):
+            for key, record in list(bucket.items()):
+                if current - record.created_at > ttl:
+                    removed.append(record.path)
+                    bucket.pop(key, None)
+            overflow = len(bucket) - limit
+            if overflow > 0:
+                oldest = sorted(bucket.items(), key=lambda item: item[1].created_at)[:overflow]
+                for key, record in oldest:
+                    removed.append(record.path)
+                    bucket.pop(key, None)
+    for path in removed_uploads + removed_artifacts:
+        try:
+            Path(path).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def startup_cleanup(now: float | None = None) -> dict:
+    """LAY-02: remove cache files left behind by a previous process."""
+    current = time.time() if now is None else float(now)
+    _prune_state(current)
+    removed = 0
+    for directory, ttl in ((UPLOAD_DIR, UPLOAD_TTL_SECONDS), (ARTIFACT_DIR, ARTIFACT_TTL_SECONDS)):
+        if not directory.is_dir():
+            continue
+        for path in directory.rglob("*"):
+            try:
+                if path.is_file() and current - path.stat().st_mtime > ttl:
+                    path.unlink(missing_ok=True)
+                    removed += 1
+            except OSError:
+                continue
+    for job_dir in sorted(JOB_DIR.glob("*")):
+        if job_dir.is_dir() and not (job_dir / "job.json").is_file():
+            for stale in job_dir.rglob("*"):
+                try:
+                    if stale.is_file() and current - stale.stat().st_mtime > UPLOAD_TTL_SECONDS:
+                        stale.unlink(missing_ok=True)
+                        removed += 1
+                except OSError:
+                    continue
+    return {"removed": removed, "uploads": len(_uploads), "artifacts": len(_artifacts)}
+
+
 def _lookup_upload(upload_id: str) -> UploadRecord:
+    _prune_state()
     with _state_lock:
         record = _uploads.get(upload_id)
     if record is None:
@@ -197,10 +305,12 @@ def _register_artifact(
         format=format_name,
         verification=verification,
     )
+    _prune_state()
     with _state_lock:
         _artifacts[record.id] = record
     with job.lock:
         job.artifacts.append(record.public())
+    job_manager.persist(job)
     return record
 
 
@@ -291,6 +401,7 @@ def unload_models() -> dict:
 
 @router.get("/system/status")
 def system_status() -> dict:
+    _prune_state()
     gpu: dict
     if importlib.util.find_spec("torch") is None:
         gpu = {"available": False, "reason": "torch 未安装（首版未安装 torch，不伪造 GPU 信息）"}
@@ -410,9 +521,32 @@ def create_job(body: JobCreate) -> dict:
     return payload
 
 
+@router.post("/jobs/batch", status_code=202)
+def create_jobs_batch(body: JobBatchCreate) -> dict:
+    """LAY-09：多图队列；JobManager 的有界 worker 串行消费，显存不随队列增长。"""
+    jobs = []
+    for upload_id in body.upload_ids:
+        job = create_job(JobCreate(upload_id=upload_id, mode=body.mode, params=body.params))
+        jobs.append(job)
+    return {"jobs": jobs, "queued": len(jobs)}
+
+
 @router.get("/jobs")
 def list_jobs() -> dict:
     return {"jobs": job_manager.list_jobs()}
+
+
+@router.get("/tasks")
+def list_tasks(
+    offset: int = 0,
+    limit: int = 50,
+    status: str | None = None,
+    q: str | None = None,
+) -> dict:
+    """FAM-02：统一任务列表，分页/状态/关键词筛选。"""
+    if offset < 0 or limit <= 0:
+        raise ValidationError("offset 必须 >= 0 且 limit > 0")
+    return job_manager.list_page(offset=offset, limit=limit, status=status, query=q)
 
 
 @router.get("/jobs/{job_id}")
@@ -438,9 +572,11 @@ def get_layers(job_id: str) -> dict:
 
 @router.patch("/jobs/{job_id}/layers/{layer_id}")
 def patch_layer(job_id: str, layer_id: str, body: LayerPatch) -> dict:
-    if body.name is None and body.visible is None:
-        raise ValidationError("至少提供 name 或 visible")
-    layer = job_manager.patch_layer(job_id, layer_id, name=body.name, visible=body.visible)
+    if body.name is None and body.visible is None and body.group is None:
+        raise ValidationError("至少提供 name、visible 或 group")
+    layer = job_manager.patch_layer(
+        job_id, layer_id, name=body.name, visible=body.visible, group=body.group
+    )
     job = job_manager.get(job_id)
     return {"layer": layer.public(_layer_url(job.id, layer)), "layers_version": job.layers_version}
 
@@ -512,10 +648,9 @@ def _validate_export_png(path: Path) -> None:
         ) from exc
 
 
-@router.post("/jobs/{job_id}/export")
-def export_job(job_id: str, body: ExportRequest) -> dict:
-    job = job_manager.require_success(job_id)
-    # Snapshot under the same lock used by layer edits; file I/O happens outside it.
+def _perform_export(job, fmt: str, progress=None) -> dict:
+    """同步执行一次导出；progress(percent, message) 供后台任务回报。"""
+    report = progress or (lambda percent, message: None)
     with job.lock:
         layers = copy.deepcopy(job.layers)
         canvas_size = (int(job.canvas_size[0]), int(job.canvas_size[1]))
@@ -524,22 +659,26 @@ def export_job(job_id: str, body: ExportRequest) -> dict:
     artifact_dir.mkdir(parents=True, exist_ok=True)
     prefix = "DEMO_" if demo else ""
     unique = uuid.uuid4().hex
-    filename = f"{prefix}layered_{job.id}_{unique}.{body.format}"
+    filename = f"{prefix}layered_{job.id}_{unique}.{fmt}"
     path = artifact_dir / filename
     fd, raw_tmp = tempfile.mkstemp(prefix=f".{filename}.", suffix=".tmp", dir=artifact_dir)
     os.close(fd)
     tmp = Path(raw_tmp)
+    report(15, "已快照图层")
     try:
-        if body.format == "png":
+        if fmt == "png":
             image = composite_layers(layers, canvas_size)
             if demo:
                 image = stamp_demo(image)
             image.save(tmp, "PNG")
+            report(55, "PNG 已写出")
             _validate_export_png(tmp)
             verification = None
             content_type = "image/png"
         else:
+            report(45, "正在写出 PSD")
             export_psd(tmp, layers, canvas_size)
+            report(75, "PSD 已写出，正在 reopen 验证")
             verification = verify_psd(tmp, layers, canvas_size)
             if not verification.get("ok"):
                 raise ExportVerificationFailed(
@@ -548,15 +687,124 @@ def export_job(job_id: str, body: ExportRequest) -> dict:
                 )
             content_type = "image/vnd.adobe.photoshop"
         os.replace(tmp, path)
-        record = _register_artifact(job, path, filename, content_type, body.format, verification)
-        return {"artifact": record.public()}
+        report(95, "正在登记产物")
+        record = _register_artifact(job, path, filename, content_type, fmt, verification)
+        report(100, "导出完成")
+        return record.public()
     finally:
         # Only this attempt's temporary file is ever removed.
         tmp.unlink(missing_ok=True)
 
 
+@router.post("/jobs/{job_id}/export")
+def export_job(job_id: str, body: ExportRequest) -> dict:
+    """兼容同步导出；大图/PSD 的前端应改用 /exports 后台任务。"""
+    job = job_manager.require_success(job_id)
+    return {"artifact": _perform_export(job, body.format)}
+
+
+def _run_export_task(task: ExportTask, job) -> None:
+    def progress(percent: int, message: str) -> None:
+        with _EXPORT_LOCK:
+            task.progress = max(task.progress, min(99, int(percent)))
+            task.message = message
+
+    try:
+        with _EXPORT_LOCK:
+            if task.cancel_requested:
+                task.status = "canceled"
+                task.message = "已取消"
+                return
+            task.status = "running"
+            task.progress = 5
+            task.message = "开始导出"
+        artifact = _perform_export(job, task.format, progress)
+        with _EXPORT_LOCK:
+            if task.cancel_requested:
+                task.status = "canceled"
+                task.message = "已取消（产物已生成但不再标记为可用）"
+                return
+            task.artifact = artifact
+            task.status = "done"
+            task.progress = 100
+            task.message = "导出完成"
+    except Exception as exc:  # noqa: BLE001 - 后台边界必须回报可读错误
+        with _EXPORT_LOCK:
+            if task.cancel_requested:
+                task.status = "canceled"
+                task.message = "已取消"
+            else:
+                task.status = "error"
+                task.error = {"code": type(exc).__name__, "message": str(exc)}
+                task.message = str(exc)
+
+
+@router.post("/jobs/{job_id}/export/pngs")
+def export_png_batch(job_id: str, body: PngBatchRequest) -> Response:
+    """LAY-05：单层 PNG 或合成 PNG 的批量 ZIP 导出。"""
+    job = job_manager.require_success(job_id)
+    with job.lock:
+        layers = [copy.deepcopy(layer) for layer in job.layers]
+        canvas_size = (int(job.canvas_size[0]), int(job.canvas_size[1]))
+        demo = bool(job.demo)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        if body.scope == "layers":
+            visible = [layer for layer in sorted(layers, key=lambda item: item.order)
+                       if body.include_hidden or layer.visible]
+            if not visible:
+                raise ValidationError("没有可导出的可见图层")
+            for index, layer in enumerate(visible):
+                arcname = f"{index:02d}_{safe_filename(layer.name)}.png"
+                archive.write(layer.path, arcname=arcname)
+        else:
+            image = composite_layers(layers, canvas_size, include_hidden=body.include_hidden)
+            if demo:
+                image = stamp_demo(image)
+            tmp = io.BytesIO()
+            image.save(tmp, "PNG")
+            archive.writestr("composite.png", tmp.getvalue())
+    filename = f"{'DEMO_' if demo else ''}layered_{job.id}_{body.scope}.zip"
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    return Response(content=buffer.getvalue(), media_type="application/zip", headers=headers)
+
+
+@router.post("/jobs/{job_id}/exports", status_code=202)
+def create_export_task(job_id: str, body: ExportRequest) -> dict:
+    job = job_manager.require_success(job_id)
+    task = ExportTask(export_id=uuid.uuid4().hex[:12], job_id=job_id, format=body.format)
+    with _EXPORT_LOCK:
+        _EXPORT_TASKS[task.export_id] = task
+    _EXPORT_POOL.submit(_run_export_task, task, job)
+    return task.public()
+
+
+@router.get("/exports/{export_id}")
+def get_export_task(export_id: str) -> dict:
+    with _EXPORT_LOCK:
+        task = _EXPORT_TASKS.get(export_id)
+    if task is None:
+        raise NotFound(f"导出任务不存在: {export_id}")
+    return task.public()
+
+
+@router.post("/exports/{export_id}/cancel")
+def cancel_export_task(export_id: str) -> dict:
+    with _EXPORT_LOCK:
+        task = _EXPORT_TASKS.get(export_id)
+        if task is None:
+            raise NotFound(f"导出任务不存在: {export_id}")
+        if task.status in {"done", "error", "canceled"}:
+            return task.public()
+        task.cancel_requested = True
+        task.status = "canceled"
+        task.message = "已取消"
+        return task.public()
+
+
 @router.get("/artifacts/{artifact_id}")
 def artifact_file(artifact_id: str) -> FileResponse:
+    _prune_state()
     with _state_lock:
         record = _artifacts.get(artifact_id)
     if record is None:

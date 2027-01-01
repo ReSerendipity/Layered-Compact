@@ -84,8 +84,8 @@ def probe(base_url: str, timeout: float = PROBE_TIMEOUT) -> dict[str, Any]:
         raise RemoteError(f"无法连接常驻服务 {url}: {exc}") from exc
     if not isinstance(payload, dict) or payload.get("status") != "ok":
         raise RemoteError(f"服务非健康状态: {payload}")
-    if payload.get("app") != "Layered-Compact":
-        raise RemoteError(f"端口上不是 Layered-Compact 服务: {payload.get('app')}")
+    if payload.get("app") != "Layered-Pro":
+        raise RemoteError(f"端口上不是 Layered-Pro 服务: {payload.get('app')}")
     return payload
 
 

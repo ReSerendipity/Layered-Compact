@@ -1,4 +1,4 @@
-"""Layered-Compact 浏览器真实链路验收脚本。
+"""Layered-Pro 浏览器真实链路验收脚本。
 
 阶段 A（--prepare-only）只验证 NOT_READY 页面语义，不触发真实拆层；
 真实阶段通过页面控件上传、真实拆层、导出 PSD 并 reopen 校验。
@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-PROJECT = "Layered-Compact"
+PROJECT = "Layered-Pro"
 DEFAULT_PORT = 8875
 VIEWPORT = {"width": 1440, "height": 1000}
 SUPPORTED_RESOLUTIONS = (512, 768, 1024, 1280)
@@ -44,7 +44,7 @@ def sha256_file(path: Path) -> str:
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description="Layered-Compact 浏览器验收（--prepare-only 只验证 NOT_READY 语义）"
+        description="Layered-Pro 浏览器验收（--prepare-only 只验证 NOT_READY 语义）"
     )
     parser.add_argument("--base-url", default=f"http://127.0.0.1:{DEFAULT_PORT}")
     parser.add_argument("--input", default="results/real-20261125-092906/input_test_image.png")

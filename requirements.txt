@@ -5,5 +5,5 @@ numpy>=1.26,<3
 psd-tools==1.29.0
 python-multipart>=0.0.37,<1.0
 PyYAML>=6.0.4,<7.0
-pytest>=8.0,<10.0
+pytest>=9.2.0,<10.0
 httpx>=0.29.0,<1.0

@@ -81,7 +81,7 @@
 ### 4.1 官方代码
 
 ```powershell
-cd C:\Users\Doro\APP\repository\Layered-Compact
+cd <仓库根>
 git clone https://github.com/shitagaki-lab/see-through external/see-through
 ```
 
@@ -147,7 +147,7 @@ $env:LAYERED_SEETHROUGH_PYTHON = "C:\path\to\see-through\.venv\Scripts\python.ex
 | `LAYERED_LAMA_CKPT` | 未设置 | 可选；显式指定 LaMa `lama_large_512px.ckpt`，不设则查 torch.hub 缓存 |
 | `LAYERED_QWEN_LAYERED_PATH` | `models/qwen-image-layered` | 仅比较，不接入 |
 | `LAYERED_WORKSPACE` | `workspace` | 上传/任务/产物目录 |
-| `LAYERED_ENGINE_LOCK` | Windows `%LOCALAPPDATA%\Layered-Compact\engine.lock`；其他平台 `$XDG_STATE_HOME/layered-compact/engine.lock` 或 `~/.local/state/layered-compact/engine.lock` | 真实推理跨进程锁；默认按用户隔离，不随 workspace 改变 |
+| `LAYERED_ENGINE_LOCK` | Windows `%LOCALAPPDATA%\Layered-Pro\engine.lock`；其他平台 `$XDG_STATE_HOME/layered-pro/engine.lock` 或 `~/.local/state/layered-pro/engine.lock` | 真实推理跨进程锁；默认按用户隔离，不随 workspace 改变 |
 | `LAYERED_CONFIG` | `config/models.yaml` | 模型清单 |
 
 ## 6. 官方低显存模式

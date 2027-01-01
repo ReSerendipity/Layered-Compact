@@ -1,6 +1,6 @@
 # Layered-Lite — Phase C：真实 See-Through 拆层（R2）
 
-- 项目：`C:/Users/Doro/APP/repository/Layered-Lite`
+- 项目：`<仓库根>`
 - 执行日期：2026-11-25（UTC+8）
 - 执行者：豆包（DeepSeek V4.1 Flash，未改模型）
 - 结论：**`MODEL_TESTED`**（范围：官方 `inference_psd.py`，512 / `--group_offload`，单张官方示例图，bf16，batch 1）
@@ -55,7 +55,7 @@
 入口：`scripts/run_seethrough_real.py`（只做计时 / 显存采样 / 参数记录，推理逻辑全部由上游脚本执行）
 
 ```powershell
-cd C:\Users\Doro\APP\repository\Layered-Lite
+cd <仓库根>
 external\see-through\.venv\Scripts\python.exe scripts\run_seethrough_real.py `
   --srcp results\real-20261125-092906\input_test_image.png `
   --save_dir results\real-20261125-092906 `

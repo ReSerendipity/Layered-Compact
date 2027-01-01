@@ -1,6 +1,6 @@
 @echo off
 REM ============================================================================
-REM  layered.cmd - CLI launcher for the Layered-Compact desktop installer
+REM  layered.cmd - CLI launcher for the Layered-Pro desktop installer
 REM ============================================================================
 REM  Installed to <InstallDir>\layered.cmd by setup.nsi and registered on the
 REM  current user's PATH, so `layered ...` works in any terminal (and for AI
@@ -23,7 +23,7 @@ set "CLIPY=%APPROOT%\app\integrated_app\cli.py"
 
 if not exist "%PYEXE%" (
     echo [layered] ERROR: bundled venv interpreter not found: %PYEXE% >&2
-    echo [layered] The desktop installer may be incomplete; reinstall Layered-Compact. >&2
+    echo [layered] The desktop installer may be incomplete; reinstall Layered-Pro. >&2
     exit /b 3
 )
 if not exist "%CLIPY%" (
@@ -45,7 +45,7 @@ if not defined LAYERED_MARIGOLD_PATH set "LAYERED_MARIGOLD_PATH=%APPROOT%\models
 if not defined LAYERED_SAM_BODY_PATH set "LAYERED_SAM_BODY_PATH=%APPROOT%\models\seethrough\sam_body"
 if not defined LAYERED_NF4_LAYERDIFF_PATH set "LAYERED_NF4_LAYERDIFF_PATH=%APPROOT%\models\seethrough\layerdiff3d_nf4"
 if not defined LAYERED_NF4_MARIGOLD_PATH set "LAYERED_NF4_MARIGOLD_PATH=%APPROOT%\models\seethrough\marigold_nf4"
-if not defined LAYERED_WORKSPACE set "LAYERED_WORKSPACE=%LOCALAPPDATA%\Layered-Compact\workspace"
+if not defined LAYERED_WORKSPACE set "LAYERED_WORKSPACE=%LOCALAPPDATA%\Layered-Pro\workspace"
 if not defined TORCH_HOME set "TORCH_HOME=%APPROOT%\.cache\torch"
 if not defined XDG_CACHE_HOME set "XDG_CACHE_HOME=%APPROOT%\.cache"
 

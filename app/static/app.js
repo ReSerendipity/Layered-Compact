@@ -1,4 +1,4 @@
-/* Layered-Compact workbench UI.  No build step, no external dependencies. */
+/* Layered-Pro workbench UI.  No build step, no external dependencies. */
 (() => {
   "use strict";
 
@@ -15,6 +15,7 @@
     previewMode: "composite",
     pollTimer: null,
     toastTimer: null,
+    exportId: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -102,8 +103,10 @@
         $("referenceMeta").textContent = `${data.width} × ${data.height} · ${data.format} · ${fmtBytes(data.bytes)}`;
       }
       toast(`已上传${role === "source" ? "原图" : "参考图"}`, "ok");
+      return data;
     } catch (error) {
       toast(errorText(error), "error");
+      return null;
     }
   }
 
@@ -131,7 +134,46 @@
     });
   }
 
-  // ------------------------------------------------------------------ models
+  // ------------------------------------------------------------------ batch queue
+  $("batchSelect").addEventListener("click", () => $("batchInput").click());
+  $("batchInput").addEventListener("change", async () => {
+    const files = Array.from($("batchInput").files || []).slice(0, 8);
+    $("batchInput").value = "";
+    if (!files.length) return;
+    const panel = $("batchPanel");
+    panel.hidden = false;
+    panel.textContent = `正在上传 ${files.length} 张…`;
+    const ids = [];
+    for (const file of files) {
+      const data = await uploadFile(file, "source");
+      if (data) ids.push(data.upload_id);
+    }
+    if (!ids.length) { panel.textContent = "没有成功上传的图片。"; return; }
+    try {
+      const created = await api("/api/jobs/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ upload_ids: ids, mode: "demo", params: {} }),
+      });
+      state.batchJobs = created.jobs.map((job) => job.job_id);
+      panel.innerHTML = created.jobs.map((job) => `<div class="meta-line" data-job="${esc(job.job_id)}">${esc(job.job_id)} · 排队中</div>`).join("");
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        const states = await Promise.all(state.batchJobs.map(async (id) => {
+          const response = await fetch(`/api/jobs/${encodeURIComponent(id)}`);
+          return response.ok ? await response.json() : { status: "GONE", progress: 0 };
+        }));
+        states.forEach((job) => {
+          const row = panel.querySelector(`[data-job="${job.job_id}"]`);
+          if (row) row.textContent = `${job.job_id} · ${job.status} · ${job.progress ?? 0}%`;
+        });
+        if (states.every((job) => ["SUCCEEDED", "FAILED", "CANCELLED"].includes(job.status))) {
+          toast("批量队列已完成", "ok");
+          break;
+        }
+      }
+    } catch (error) { panel.textContent = `批量队列失败：${error.message}`; }
+  });
   async function refreshModels() {
     try {
       const data = await api("/api/models");
@@ -479,14 +521,40 @@
   function setExportEnabled(enabled) {
     $("exportPng").disabled = !enabled;
     $("exportPsd").disabled = !enabled;
+    $("exportLayersZip").disabled = !enabled;
+    $("exportCompositeZip").disabled = !enabled;
     if (!enabled) {
       $("sortDepthBtn").disabled = true;
     }
   }
 
+  async function exportPngZip(scope) {
+    if (!state.job) return;
+    try {
+      const response = await fetch(`/api/jobs/${encodeURIComponent(state.job.job_id)}/export/pngs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope }),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `layered_${state.job.job_id}_${scope}.zip`;
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      toast(`${scope === "layers" ? "单层" : "合成"} PNG ZIP 已下载`, "ok");
+    } catch (error) { toast(`ZIP 导出失败：${error.message}`, "error"); }
+  }
+
+  $("exportLayersZip").addEventListener("click", () => exportPngZip("layers"));
+  $("exportCompositeZip").addEventListener("click", () => exportPngZip("composite"));
+
   async function exportArtifact(format) {
     if (!state.job) return;
-    toast(format === "psd" ? "正在写出 PSD 并 reopen 验证…" : "正在导出 PNG…");
+    if (format === "psd") return exportPsdInBackground();
+    toast("正在导出 PNG…");
     try {
       const result = await api(`/api/jobs/${encodeURIComponent(state.job.job_id)}/export`, {
         method: "POST",
@@ -494,14 +562,56 @@
         body: JSON.stringify({ format }),
       });
       renderArtifact(result.artifact);
-      toast(format === "psd" ? "PSD 导出并通过 reopen 验证" : "PNG 导出完成", "ok");
+      toast("PNG 导出完成", "ok");
     } catch (error) {
       toast(errorText(error), "error");
-      if (error.details && error.details.verification) {
-        renderVerification(error.details.verification);
-      }
     }
   }
+
+  async function exportPsdInBackground() {
+    try {
+      const created = await api(`/api/jobs/${encodeURIComponent(state.job.job_id)}/exports`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ format: "psd" }),
+      });
+      state.exportId = created.export_id;
+      $("exportCancel").hidden = false;
+      $("exportPsd").disabled = true;
+      toast("PSD 导出已在后台开始，可继续编辑图层…");
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        const task = await api(`/api/exports/${encodeURIComponent(created.export_id)}`);
+        $("jobProgressText").textContent = `PSD ${task.progress}%`;
+        $("jobProgressBar").style.width = `${task.progress}%`;
+        if (task.status === "done") {
+          renderArtifact(task.artifact);
+          toast("PSD 导出并通过 reopen 验证", "ok");
+          break;
+        }
+        if (task.status === "error") {
+          toast(task.error?.message || "PSD 导出失败", "error");
+          if (task.error?.details?.verification) renderVerification(task.error.details.verification);
+          break;
+        }
+        if (task.status === "canceled") { toast("PSD 导出已取消"); break; }
+      }
+    } catch (error) {
+      toast(errorText(error), "error");
+    } finally {
+      state.exportId = null;
+      $("exportCancel").hidden = true;
+      setExportEnabled(state.layers.length > 0);
+    }
+  }
+
+  $("exportCancel").addEventListener("click", async () => {
+    if (!state.exportId) return;
+    try {
+      await api(`/api/exports/${encodeURIComponent(state.exportId)}/cancel`, { method: "POST" });
+      toast("已请求取消 PSD 导出");
+    } catch (error) { toast(errorText(error), "error"); }
+  });
 
   function renderArtifact(artifact) {
     const container = $("exportResult");

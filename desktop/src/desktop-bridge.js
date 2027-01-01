@@ -1,4 +1,4 @@
-/* Layered-Compact 桌面壳加载页桥接。
+/* Layered-Pro 桌面壳加载页桥接。
  * - Tauri 环境：直接复用 withGlobalTauri 暴露的 window.__TAURI__（core.invoke / event.listen）。
  * - 浏览器直开 index.html：全部降级为 no-op，页面显示「请通过桌面应用启动」。 */
 (function () {

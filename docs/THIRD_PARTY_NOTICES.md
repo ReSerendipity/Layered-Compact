@@ -1,6 +1,6 @@
 # Third-party notices
 
-Layered-Compact does not vendor upstream model code or weights.  The table
+Layered-Pro does not vendor upstream model code or weights.  The table
 below records the third-party components that are either installed as Python
 dependencies or invoked/downloaded separately by the user.  License texts and
 copyright notices remain with their respective owners.

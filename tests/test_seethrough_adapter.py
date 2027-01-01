@@ -229,7 +229,7 @@ def test_default_engine_lock_is_shared_across_workspaces(
         monkeypatch.setenv(state_env, str(tmp_path / state_dir))
     monkeypatch.delenv("LAYERED_ENGINE_LOCK", raising=False)
 
-    expected = (tmp_path / state_dir / "layered-compact" / "engine.lock").resolve()
+    expected = (tmp_path / state_dir / "layered-pro" / "engine.lock").resolve()
     paths = []
     for workspace_name in ("workspace-a", "workspace-b"):
         monkeypatch.setenv("LAYERED_WORKSPACE", str(tmp_path / workspace_name))

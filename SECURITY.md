@@ -1,4 +1,4 @@
-# 安全策略 — Layered-Compact
+# 安全策略 — Layered-Pro
 
 ## 报告漏洞
 
@@ -7,7 +7,7 @@
 请使用 GitHub 的私密漏洞报告入口：
 
 ```text
-https://github.com/ReSerendipity/Layered-Compact/security/advisories/new
+https://github.com/ReSerendipity/Layered-Pro/security/advisories/new
 ```
 
 也可在仓库的 **Security** 标签页选择「Report a vulnerability」。

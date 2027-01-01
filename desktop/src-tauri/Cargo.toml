@@ -1,19 +1,20 @@
 [package]
-name = "layered-compact-desktop"
+name = "layered-pro-desktop"
 version = "0.1.0"
-description = "Layered-Compact 桌面应用壳（Tauri v2）"
+description = "Layered-Pro 桌面应用壳（Tauri v2）"
 authors = ["ReSerendipity"]
 edition = "2021"
 rust-version = "1.77"
 
 [[bin]]
-name = "Layered-Compact"
+name = "Layered-Pro"
 path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+family-core = { path = "../vendor/family-core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }

@@ -1,4 +1,4 @@
-# ADR：Layered-Compact CLI 适配与更新路线
+# ADR：Layered-Pro CLI 适配与更新路线
 
 - 状态：Accepted
 - 日期：2026-11-26
@@ -45,7 +45,7 @@
 
 ### 3.1 命令名：`layered`
 
-`layered` 与 `layered-compact` 二选一，选前者：更短、与 shim 文件名一致、与 Python 包名无冲突。写入 `scripts/installer/layered.cmd` 与 `argparse` prog。
+`layered` 与 `layered-pro` 二选一，选前者：更短、与 shim 文件名一致、与 Python 包名无冲突。写入 `scripts/installer/layered.cmd` 与 `argparse` prog。
 
 ### 3.2 CLI 形态：双模式混合 + HTTP 优先 + 直调兜底
 
@@ -135,7 +135,7 @@
    已在 `scripts/desktop_launch.py` 增加 `app_root/.server_port` 写入（纯数字）与退出清理，
    `.gitignore` 忽略该文件。CLI 发现优先级：`--server` > `LAYERED_CLI_SERVER` > 端口文件。
 2. **端点契约（httpx 实测 2026-11-26）**：
-   - `GET /api/health` → 200 `application/json`，裸 dict（**非** Result 信封）；`app=Layered-Compact`
+   - `GET /api/health` → 200 `application/json`，裸 dict（**非** Result 信封）；`app=Layered-Pro`
    - `POST /api/uploads` → 201，multipart `file` + form `role`，返回 `{upload_id,width,height,...}`
    - `POST /api/jobs` → 202，JSON `{upload_id,mode,params}`，返回 job dict（含 `job_id`）
    - `GET /api/jobs/{id}` → 200，终态 `SUCCEEDED/FAILED/CANCELLED/TIMEOUT`
@@ -203,11 +203,11 @@ CLI `engines`/`models` 会列出它但标注 comparison_only，**不接入**。�
 
 ### 9.2 单一完整资产集实现（R5 更新）
 
-- `desktop/src-tauri/src/updater.rs`：资产契约 = 唯一 `Layered-Compact-Setup-v<version>.exe` +
-  `Layered-Compact-Data.7z.001..NNN`（三位卷号、从 001 起连续，缺卷/断号即失败）+ `SHA256SUMS`
+- `desktop/src-tauri/src/updater.rs`：资产契约 = 唯一 `Layered-Pro-Setup-v<version>.exe` +
+  `Layered-Pro-Data.7z.001..NNN`（三位卷号、从 001 起连续，缺卷/断号即失败）+ `SHA256SUMS`
   （必须恰好覆盖 Setup 与全部分卷，缺项/多项/哈希不符即失败）；`plan_assets` 拒绝任意 exe 与增量包。
   `installer_args()` 返回 `/S /RELAUNCH`；`sha256_file` 64KiB 流式哈希，分卷不整体入内存。
-  资产统一落 `%LOCALAPPDATA%\Layered-Compact\updates\<version>`：先写 `.part`，哈希通过后原子改名；
+  资产统一落 `%LOCALAPPDATA%\Layered-Pro\updates\<version>`：先写 `.part`，哈希通过后原子改名；
   全部校验通过才 `launch_installer`（`DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP`），事件先发完。
   HTTP 走系统自带 `curl`（`LAYERED_CURL` 可覆盖），不新增 crate 依赖。
 - `main.rs`：`check_update` 返回完整资产集 `UpdateInfo`；`install_update(info)` 下载/校验/安装/`exit(0)`。

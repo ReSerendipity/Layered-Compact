@@ -21,7 +21,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout (gh CLI needs git repo context)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Resolve version from tag
         id: target
@@ -43,8 +43,8 @@ jobs:
           $ver = "${{ steps.target.outputs.version }}"
           New-Item -ItemType Directory -Path 'dist/verify' -Force | Out-Null
           gh release download $tag --repo "${{ github.repository }}" `
-            --pattern "Layered-Compact-Setup-v$ver.exe" `
-            --pattern "Layered-Compact-Data.7z.*" `
+            --pattern "Layered-Pro-Setup-v$ver.exe" `
+            --pattern "Layered-Pro-Data.7z.*" `
             --pattern "SHA256SUMS" `
             --dir 'dist/verify'
           if ($LASTEXITCODE -ne 0) { throw "下载完整资产集失败: $tag" }
@@ -54,15 +54,15 @@ jobs:
         run: |
           $ver = "${{ steps.target.outputs.version }}"
           $dir = 'dist/verify'
-          $setupName = "Layered-Compact-Setup-v$ver.exe"
+          $setupName = "Layered-Pro-Setup-v$ver.exe"
           if (-not (Test-Path -LiteralPath (Join-Path $dir $setupName))) {
             throw "缺少唯一安装包: $setupName"
           }
 
-          $volumeFiles = @(Get-ChildItem -LiteralPath $dir -File -Filter 'Layered-Compact-Data.7z.*' | Sort-Object Name)
-          if ($volumeFiles.Count -lt 1) { throw "缺少数据分卷 Layered-Compact-Data.7z.001..NNN" }
+          $volumeFiles = @(Get-ChildItem -LiteralPath $dir -File -Filter 'Layered-Pro-Data.7z.*' | Sort-Object Name)
+          if ($volumeFiles.Count -lt 1) { throw "缺少数据分卷 Layered-Pro-Data.7z.001..NNN" }
           for ($i = 0; $i -lt $volumeFiles.Count; $i++) {
-            $expected = 'Layered-Compact-Data.7z.{0:D3}' -f ($i + 1)
+            $expected = 'Layered-Pro-Data.7z.{0:D3}' -f ($i + 1)
             if ($volumeFiles[$i].Name -ne $expected) {
               throw "数据卷号不连续：期望 $expected，实际 $($volumeFiles[$i].Name)"
             }
@@ -102,18 +102,18 @@ jobs:
       - name: No pre-existing app (clean runner sanity)
         shell: pwsh
         run: |
-          $procs = Get-Process -Name 'Layered-Compact' -ErrorAction SilentlyContinue
-          if ($procs) { Write-Warning "runner 上意外已有 Layered-Compact 进程，验收前先关闭"; $procs | Stop-Process -Force }
-          Write-Host "clean runner: no Layered-Compact process before install"
+          $procs = Get-Process -Name 'Layered-Pro' -ErrorAction SilentlyContinue
+          if ($procs) { Write-Warning "runner 上意外已有 Layered-Pro 进程，验收前先关闭"; $procs | Stop-Process -Force }
+          Write-Host "clean runner: no Layered-Pro process before install"
 
       - name: Install with /S /RELAUNCH
         shell: pwsh
         run: |
           $ver = "${{ steps.target.outputs.version }}"
           $dir = (Resolve-Path 'dist/verify').Path
-          $volumes = @(Get-ChildItem -LiteralPath $dir -File -Filter 'Layered-Compact-Data.7z.*')
+          $volumes = @(Get-ChildItem -LiteralPath $dir -File -Filter 'Layered-Pro-Data.7z.*')
           if ($volumes.Count -lt 1) { throw "安装前缺少数据分卷，安装器会 Abort" }
-          $exe = (Resolve-Path "dist/verify/Layered-Compact-Setup-v$ver.exe").Path
+          $exe = (Resolve-Path "dist/verify/Layered-Pro-Setup-v$ver.exe").Path
           Write-Host "launching installer with /S /RELAUNCH: $exe (volumes=$($volumes.Count))"
           # NSIS 安装完会 Exec 拉起应用；安装器自身随后退出。
           $p = Start-Process -FilePath $exe -ArgumentList '/S','/RELAUNCH' -WorkingDirectory $dir -PassThru
@@ -127,7 +127,7 @@ jobs:
           # 注意：$pid 是 PowerShell 只读自动变量，必须用别的名字
           $appPid = $null
           for ($i = 0; $i -lt 60; $i++) {
-            $p = Get-Process -Name 'Layered-Compact' -ErrorAction SilentlyContinue | Select-Object -First 1
+            $p = Get-Process -Name 'Layered-Pro' -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($p) { $ok = $true; $appPid = $p.Id; break }
             Start-Sleep -Seconds 5
           }
@@ -138,7 +138,7 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ steps.target.outputs.version }}"
-          $cfg = Join-Path $env:LOCALAPPDATA 'Programs\Layered-Compact\app\config\models.yaml'
+          $cfg = Join-Path $env:LOCALAPPDATA 'Programs\Layered-Pro\app\config\models.yaml'
           if (-not (Test-Path -LiteralPath $cfg)) { throw "未见安装后版本文件: $cfg" }
           $content = Get-Content -LiteralPath $cfg -Raw
           if ($content -notmatch "(?m)^\s{2}version:\s*$ver\s*$") { throw "版本不符: expected=$ver in $cfg" }
@@ -148,6 +148,6 @@ jobs:
         shell: pwsh
         run: |
           # 桌面壳端口动态分配，无法固定探测；以壳进程存活为第 7 步判据。
-          $p = Get-Process -Name 'Layered-Compact' -ErrorAction SilentlyContinue
+          $p = Get-Process -Name 'Layered-Pro' -ErrorAction SilentlyContinue
           if ($p) { Write-Host "PASS: 壳进程存活，端口由 startup-status 动态分配"; exit 0 }
           Write-Warning "壳进程未存活（runner 无模型/torch，可能只是后端缺依赖）"

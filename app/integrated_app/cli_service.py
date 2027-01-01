@@ -180,7 +180,7 @@ def system_status() -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001
             gpu = {"available": False, "reason": f"torch 探测失败: {exc}"}
         return {
-            "app": "Layered-Compact",
+            "app": "Layered-Pro",
             "version": APP_VERSION,
             "mode": STATUS_LABEL,
             "workspace": str(WORKSPACE),
@@ -196,7 +196,7 @@ def system_health() -> dict[str, Any]:
     try:
         states = {mid: registry.state(mid) for mid in registry.models}
         states["demo"] = registry.state("demo")
-        return {"status": "ok", "app": "Layered-Compact", "version": APP_VERSION, "mode": STATUS_LABEL, "models": states}
+        return {"status": "ok", "app": "Layered-Pro", "version": APP_VERSION, "mode": STATUS_LABEL, "models": states}
     finally:
         _shutdown(manager)
 

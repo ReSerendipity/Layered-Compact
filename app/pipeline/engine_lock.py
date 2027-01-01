@@ -19,7 +19,7 @@ def _default_lock_path() -> Path:
     else:
         xdg_state_home = os.environ.get("XDG_STATE_HOME")
         state_home = Path(xdg_state_home) if xdg_state_home else Path.home() / ".local" / "state"
-    return (state_home / "layered-compact" / "engine.lock").expanduser().resolve()
+    return (state_home / "layered-pro" / "engine.lock").expanduser().resolve()
 
 
 def _lock_file(handle) -> None:

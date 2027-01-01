@@ -1,2 +1,2 @@
-"""Layered-Compact application package."""
+"""Layered-Pro application package."""
 __version__ = "0.1.0"

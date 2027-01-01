@@ -1,12 +1,12 @@
 ﻿﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-  Layered-Compact 桌面版 staging 组装：git 跟踪代码 + 官方 See-Through 代码 + 指定 runtime/venv。
+  Layered-Pro 桌面版 staging 组装：git 跟踪代码 + 官方 See-Through 代码 + 指定 runtime/venv。
 
 .DESCRIPTION
   产物布局（staging 根 = 安装根，壳按 <exe_dir>\app\scripts\desktop_launch.py 判定）：
     <StagingDir>\
-      Layered-Compact.exe          # 由 build_desktop_bundle.ps1 复制
+      Layered-Pro.exe          # 由 build_desktop_bundle.ps1 复制
       app\
         app\ config\ docs\ scripts\desktop_launch.py   # git 跟踪代码
         external\see-through\    # 官方仓库（common/inference/annotators + 必要脚本）
@@ -100,7 +100,7 @@ if (-not $Version) {
 if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "版本号必须是三段数字：$Version" }
 
 Write-Host '=============================================='
-Write-Host " Layered-Compact staging 组装 v$Version"
+Write-Host " Layered-Pro staging 组装 v$Version"
 Write-Host " staging：$StagingDir"
 Write-Host " 源码模式：$SourceMode"
 Write-Host '=============================================='
@@ -255,7 +255,7 @@ foreach ($sub in @('seethrough\layerdiff3d', 'seethrough\marigold', 'seethrough\
     New-Item -ItemType Directory -Path (Join-Path $modelsRoot $sub) -Force | Out-Null
 }
 $guide = @'
-# 模型放置指南（Layered-Compact 安装包）
+# 模型放置指南（Layered-Pro 安装包）
 
 安装包**不携带任何模型权重**。真实 See-Through 拆层需要用户自行下载并按下列路径放置；
 缺权重时应用照常启动，界面显示 `NOT_READY`，真实推理入口保持禁用（不会用 DEMO 冒充结果）。
@@ -268,8 +268,8 @@ $guide = @'
 | `marigold` | `24yearsold/seethroughv0.0.1_marigold`（3.1 GB） | 该目录含 `model_index.json` |
 
 ```powershell
-hf download layerdifforg/seethroughv0.0.2_layerdiff3d --local-dir "$env:LOCALAPPDATA\Programs\Layered-Compact\app\models\seethrough\layerdiff3d"
-hf download 24yearsold/seethroughv0.0.1_marigold --local-dir "$env:LOCALAPPDATA\Programs\Layered-Compact\app\models\seethrough\marigold"
+hf download layerdifforg/seethroughv0.0.2_layerdiff3d --local-dir "$env:LOCALAPPDATA\Programs\Layered-Pro\app\models\seethrough\layerdiff3d"
+hf download 24yearsold/seethroughv0.0.1_marigold --local-dir "$env:LOCALAPPDATA\Programs\Layered-Pro\app\models\seethrough\marigold"
 ```
 
 ## 2. 可选权重（按需，缺失只影响对应可选能力）
@@ -342,7 +342,7 @@ Write-Host ("       其中 app\app 代码 {0} 文件 / {1}" -f $codeStats.Files,
 $gitHead = (& git -C $Root rev-parse HEAD).Trim()
 $manifest = [pscustomobject]@{
     schema         = 1
-    product        = 'Layered-Compact-Desktop'
+    product        = 'Layered-Pro-Desktop'
     app_version    = $Version
     git_head       = $gitHead
     source_mode    = $SourceMode

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Layered-Compact",
+  "productName": "Layered-Pro",
   "version": "0.1.0",
-  "identifier": "com.layered.compact",
+  "identifier": "com.layered.pro",
   "build": {
     "beforeDevCommand": "",
     "beforeBuildCommand": "",

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 ReSerendipity
 # SPDX-License-Identifier: Apache-2.0
-"""Layered-Compact 统一命令行入口。
+"""Layered-Pro 统一命令行入口。
 
 用法:
     layered --help
@@ -44,6 +44,7 @@ from app.integrated_app.cli_output import (  # noqa: E402
     emit,
     end_json_mode,
 )
+from app.integrated_app.family_cli import handle_meta_command  # noqa: E402
 
 APP_VERSION = "0.1.0"
 _LOG = logging.getLogger("layered.cli")
@@ -71,12 +72,16 @@ def _add_job_params(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="layered",
-        description="Layered-Compact CLI（本地动漫插画图层拆分与 PSD 导出）",
+        description="Layered-Pro CLI（本地动漫插画图层拆分与 PSD 导出）",
     )
     parser.add_argument("--version", action="version", version=f"layered {APP_VERSION}")
     parser.add_argument("--server", default=None, help="复用常驻服务地址（全局）")
     parser.add_argument("--no-remote", action="store_true", help="强制直调，忽略服务发现（全局）")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p_help = sub.add_parser("help", help="输出完整命令树；--json 输出机器可读契约")
+    p_help.add_argument("command_path", nargs="*", help="要查看的子命令路径，如 layers update")
+    sub.add_parser("doctor", help="环境自检：Python/版本源/数据目录/磁盘/端口/发布工具链")
 
     # ---- 五类动作 ----
     p_layers = sub.add_parser("layers", help="图层拆分与编辑")
@@ -85,6 +90,21 @@ def build_parser() -> argparse.ArgumentParser:
     _add_job_params(pl_run)
     layers_sub.add_parser("list", help="列出任务图层（需 --server）").add_argument("job_id")
     layers_sub.add_parser("show", help="查看单个图层（需 --server）").add_argument("layer_id")
+    pl_update = layers_sub.add_parser("update", help="重命名/显隐图层（需 --server）")
+    pl_update.add_argument("job_id")
+    pl_update.add_argument("layer_id")
+    pl_update.add_argument("--name", default=None, help="新图层名")
+    pl_update.add_argument("--visible", action="store_true", help="设为可见")
+    pl_update.add_argument("--hidden", action="store_true", help="设为隐藏")
+    pl_order = layers_sub.add_parser("order", help="按给定 id 顺序重排图层（需 --server）")
+    pl_order.add_argument("job_id")
+    pl_order.add_argument("ids", nargs="+", help="图层 id，按目标顺序")
+    pl_sort = layers_sub.add_parser("sort-by-depth", help="按深度重排图层（需 --server）")
+    pl_sort.add_argument("job_id")
+    pl_png = layers_sub.add_parser("png", help="下载单层 PNG（需 --server）")
+    pl_png.add_argument("job_id")
+    pl_png.add_argument("layer_id")
+    pl_png.add_argument("-o", "--output-dir", default="output")
 
     p_composite = sub.add_parser("composite", help="合成 PNG")
     comp_sub = p_composite.add_subparsers(dest="action", required=True)
@@ -284,6 +304,60 @@ def _dispatch(cmd: str, action: str | None, args: argparse.Namespace, as_json: b
                 if found is None:
                     return emit(Result.failure(f"图层不存在: {args.layer_id}", "NOT_FOUND", command="layers show"), as_json)
                 return emit(Result.success(found, command="layers show"), as_json)
+            if cmd == "layers" and action in ("update", "order", "sort-by-depth", "png"):
+                if action == "update":
+                    if args.visible and args.hidden:
+                        return emit(Result.failure("--visible 与 --hidden 不能同时使用", "USAGE_ERROR", command="layers update"), as_json)
+                    payload = {}
+                    if args.name is not None:
+                        payload["name"] = args.name
+                    if args.visible or args.hidden:
+                        payload["visible"] = bool(args.visible)
+                    if not payload:
+                        return emit(Result.failure("至少提供 --name / --visible / --hidden", "USAGE_ERROR", command="layers update"), as_json)
+                    with rmt._client(remote) as client:
+                        data = rmt._check(
+                            client.patch(
+                                f"/api/jobs/{args.job_id}/layers/{args.layer_id}",
+                                json=payload,
+                            ),
+                            "更新图层",
+                        )
+                    return emit(Result.success(data, command="layers update"), as_json)
+                if action == "order":
+                    with rmt._client(remote) as client:
+                        data = rmt._check(
+                            client.put(
+                                f"/api/jobs/{args.job_id}/layers/order",
+                                json={"ids": list(args.ids)},
+                            ),
+                            "重排图层",
+                        )
+                    return emit(Result.success(data, command="layers order"), as_json)
+                if action == "sort-by-depth":
+                    with rmt._client(remote) as client:
+                        data = rmt._check(
+                            client.post(f"/api/jobs/{args.job_id}/sort-by-depth"),
+                            "按深度重排图层",
+                        )
+                    return emit(Result.success(data, command="layers sort-by-depth"), as_json)
+                with rmt._client(remote) as client:
+                    response = client.get(
+                        f"/api/jobs/{args.job_id}/layers/{args.layer_id}/png"
+                    )
+                    if response.status_code >= 400:
+                        return emit(
+                            Result.failure(f"下载单层 PNG 失败: HTTP {response.status_code}", "HTTP_ERROR"),
+                            as_json,
+                        )
+                output_dir = Path(args.output_dir).expanduser()
+                output_dir.mkdir(parents=True, exist_ok=True)
+                target = output_dir / f"{args.layer_id}.png"
+                target.write_bytes(response.content)
+                return emit(
+                    Result.success({"path": str(target), "bytes": len(response.content)}, command="layers png"),
+                    as_json,
+                )
             if cmd == "artifacts" and action == "list":
                 with rmt._client(remote) as client:
                     job = rmt._check(client.get(f"/api/jobs/{args.job_id}"), "查询任务")
@@ -301,8 +375,8 @@ def _dispatch(cmd: str, action: str | None, args: argparse.Namespace, as_json: b
 
         if cmd == "jobs" and action == "list":
             return emit(Result.success(svc.jobs_list(), command="jobs list"), as_json)
-        if cmd == "layers" and action in ("list", "show"):
-            return emit(Result.failure("图层查询需 --server 复用常驻服务（S3）", "NOT_READY", command=f"layers {action}"), as_json)
+        if cmd == "layers" and action in ("list", "show", "update", "order", "sort-by-depth", "png"):
+            return emit(Result.failure("图层查询/编辑需 --server 复用常驻服务（S3）", "NOT_READY", command=f"layers {action}"), as_json)
         if cmd == "artifacts" and action in ("list", "get"):
             return emit(Result.failure("产物查询需 --server 复用常驻服务（S3）", "NOT_READY", command=f"artifacts {action}"), as_json)
         if cmd == "jobs" and action in ("show", "cancel"):
@@ -374,9 +448,31 @@ def _dispatch(cmd: str, action: str | None, args: argparse.Namespace, as_json: b
     raise ValueError(f"未知命令: {cmd} {action or ''}")
 
 
+def _force_utf8_streams() -> None:
+    """Force UTF-8 on stdout/stderr before anything is printed.
+
+    Windows consoles default to a legacy code page (cp1252 on EN runners, cp936 on
+    zh-CN hosts). Every user-facing hint here is Chinese, so writing through that
+    codec raised UnicodeEncodeError and turned a normal NOT_READY/usage result into a
+    traceback. UTF-8 with replacement keeps the CLI alive on any locale.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
     """入口：管理 JSON 模式的 stdout 隔离生命周期，委托给 _main_impl。"""
+    _force_utf8_streams()
     raw = list(sys.argv[1:] if argv is None else argv)
+    meta = handle_meta_command(raw, build_parser(), prog="layered", port=8765)
+    if meta is not None:
+        return meta
     as_json = "--json" in raw
     if as_json:
         raw = [a for a in raw if a != "--json"]
